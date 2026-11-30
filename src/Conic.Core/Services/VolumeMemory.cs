@@ -25,14 +25,13 @@ internal interface IVolumeMemory
 /// </summary>
 internal sealed class FileVolumeMemory(string path) : IVolumeMemory
 {
-    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
     public RememberedVolume? Load()
     {
         try
         {
             if (!File.Exists(path)) return null;
-            RememberedVolume? value = JsonSerializer.Deserialize<RememberedVolume>(File.ReadAllText(path), Options);
+            RememberedVolume? value = JsonSerializer.Deserialize(File.ReadAllText(path), Player.Application.ConicJsonContext.Default.RememberedVolume);
             return value is not null && double.IsFinite(value.Volume)
                 ? value with { Volume = Math.Clamp(value.Volume, 0, Player.Application.AudioEngineOptions.MaximumVolumeLimit) }
                 : null;
@@ -49,7 +48,7 @@ internal sealed class FileVolumeMemory(string path) : IVolumeMemory
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(value, Options));
+            File.WriteAllText(path, JsonSerializer.Serialize(value, Player.Application.ConicJsonContext.Default.RememberedVolume));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

@@ -223,7 +223,6 @@ public interface IPlayerSettingsStorage
 
 public sealed class PlayerSettingsService
 {
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
     private readonly IPlayerSettingsStorage _storage;
 
     public PlayerSettingsService(IPlayerSettingsStorage storage) => _storage = storage;
@@ -244,7 +243,7 @@ public sealed class PlayerSettingsService
             bool migrated = version != PlayerSettings.CurrentVersion;
             Current = Normalize(Upgrade(Migrate(json.RootElement, version), version));
             if (migrated)
-                _storage.WriteAtomically(JsonSerializer.Serialize(Current, JsonOptions));
+                _storage.WriteAtomically(JsonSerializer.Serialize(Current, ConicJsonContext.Default.PlayerSettings));
             LoadDiagnostic = null;
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
@@ -252,14 +251,14 @@ public sealed class PlayerSettingsService
             try { _storage.PreserveInvalid(document); } catch (Exception preserveException) when (preserveException is IOException or UnauthorizedAccessException) { }
             Current = PlayerSettings.Default;
             LoadDiagnostic = "Settings were invalid or unavailable; defaults are in use.";
-            try { _storage.WriteAtomically(JsonSerializer.Serialize(Current, JsonOptions)); } catch (Exception writeException) when (writeException is IOException or UnauthorizedAccessException) { }
+            try { _storage.WriteAtomically(JsonSerializer.Serialize(Current, ConicJsonContext.Default.PlayerSettings)); } catch (Exception writeException) when (writeException is IOException or UnauthorizedAccessException) { }
         }
     }
 
     public void Update(Func<PlayerSettings, PlayerSettings> update)
     {
         PlayerSettings next = Normalize(update(Current));
-        _storage.WriteAtomically(JsonSerializer.Serialize(next, JsonOptions));
+        _storage.WriteAtomically(JsonSerializer.Serialize(next, ConicJsonContext.Default.PlayerSettings));
         Current = next;
         Changed?.Invoke(this, next);
     }
@@ -304,7 +303,7 @@ public sealed class PlayerSettingsService
         // and Library ones. Every added field has a default, so a version 5,
         // 6 or 7 document reads as is: the values it holds stay and the
         // missing ones take the record's defaults (then Upgrade).
-        5 or 6 or 7 or PlayerSettings.CurrentVersion => JsonSerializer.Deserialize<PlayerSettings>(root, JsonOptions) ?? throw new JsonException("Settings document was empty."),
+        5 or 6 or 7 or PlayerSettings.CurrentVersion => JsonSerializer.Deserialize(root, ConicJsonContext.Default.PlayerSettings) ?? throw new JsonException("Settings document was empty."),
         0 or 1 or 2 or 3 or 4 => PlayerSettings.Default with
         {
             ResumePlayback = Read(root, nameof(PlayerSettings.ResumePlayback), PlayerSettings.Default.ResumePlayback),
@@ -334,7 +333,7 @@ public sealed class PlayerSettingsService
         version < 8 ? value with { AutoHideControls = !value.ReduceMotion } : value;
 
     private static T Read<T>(JsonElement root, string name, T fallback) => TryGet(root, name, out JsonElement value)
-        ? JsonSerializer.Deserialize<T>(value, JsonOptions) ?? fallback : fallback;
+        ? JsonSerializer.Deserialize(value, (System.Text.Json.Serialization.Metadata.JsonTypeInfo<T>)ConicJsonContext.Default.GetTypeInfo(typeof(T))!) ?? fallback : fallback;
 
     private static bool TryGet(JsonElement root, string name, out JsonElement value)
     {

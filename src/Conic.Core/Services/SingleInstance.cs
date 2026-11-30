@@ -27,7 +27,7 @@ internal sealed class SingleInstance : IDisposable
         {
             using NamedPipeClientStream client = new(".", pipeName ?? PipeName(), PipeDirection.Out);
             client.Connect(timeoutMilliseconds);
-            byte[] message = JsonSerializer.SerializeToUtf8Bytes(sources.ToArray());
+            byte[] message = JsonSerializer.SerializeToUtf8Bytes(sources.ToArray(), Player.Application.ConicJsonContext.Default.StringArray);
             client.Write(message);
             client.Flush();
             return true;
@@ -56,7 +56,7 @@ internal sealed class SingleInstance : IDisposable
                 await server.WaitForConnectionAsync(_stop.Token);
                 using MemoryStream message = new();
                 await server.CopyToAsync(message, _stop.Token);
-                string[] sources = JsonSerializer.Deserialize<string[]>(message.ToArray()) ?? [];
+                string[] sources = JsonSerializer.Deserialize(message.ToArray(), Player.Application.ConicJsonContext.Default.StringArray) ?? [];
                 received(sources.Where(source => !string.IsNullOrWhiteSpace(source)).ToArray());
             }
             catch (OperationCanceledException) { return; }

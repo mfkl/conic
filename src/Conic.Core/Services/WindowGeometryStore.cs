@@ -7,7 +7,6 @@ namespace Conic.Services;
 /// <summary>Persists the main window's size, position and state across runs.</summary>
 internal sealed class WindowGeometryStore
 {
-    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
     private readonly string _path;
 
@@ -18,7 +17,7 @@ internal sealed class WindowGeometryStore
         try
         {
             if (!File.Exists(_path)) return null;
-            return JsonSerializer.Deserialize<WindowGeometry>(File.ReadAllText(_path), Options);
+            return JsonSerializer.Deserialize(File.ReadAllText(_path), Player.Application.ConicJsonContext.Default.WindowGeometry);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -32,7 +31,7 @@ internal sealed class WindowGeometryStore
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            File.WriteAllText(_path, JsonSerializer.Serialize(geometry, Options));
+            File.WriteAllText(_path, JsonSerializer.Serialize(geometry, Player.Application.ConicJsonContext.Default.WindowGeometry));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

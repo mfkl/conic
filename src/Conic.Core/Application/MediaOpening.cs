@@ -136,7 +136,6 @@ public interface IMediaHistoryStorage { string? Read(); void WriteAtomically(str
 public sealed class MediaHistoryService(IMediaHistoryStorage storage, Func<DateTimeOffset>? clock = null, MediaSourceIdentity? identity = null)
 {
     private readonly MediaSourceIdentity _identity = identity ?? MediaSourceIdentity.Current;
-    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
     private MediaHistoryDocument _document = MediaHistoryDocument.Empty;
     public IReadOnlyList<RecentMediaEntry> Recent => _document.Recent;
@@ -151,7 +150,7 @@ public sealed class MediaHistoryService(IMediaHistoryStorage storage, Func<DateT
         if (string.IsNullOrWhiteSpace(raw)) { _document = MediaHistoryDocument.Empty; LoadDiagnostic = null; return; }
         try
         {
-            MediaHistoryDocument? parsed = JsonSerializer.Deserialize<MediaHistoryDocument>(raw, Options);
+            MediaHistoryDocument? parsed = JsonSerializer.Deserialize(raw, ConicJsonContext.Default.MediaHistoryDocument);
             if (parsed is null || parsed.Version is < 1 or > MediaHistoryDocument.CurrentVersion) throw new JsonException("Unsupported media history version.");
             _document = Normalize(parsed);
             if (RequiresWriteBack(parsed, _document))
@@ -162,7 +161,7 @@ public sealed class MediaHistoryService(IMediaHistoryStorage storage, Func<DateT
             }
             else LoadDiagnostic = null;
         }
-        catch (JsonException) { try { storage.PreserveInvalid(raw); storage.WriteAtomically(JsonSerializer.Serialize(MediaHistoryDocument.Empty, Options)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } _document = MediaHistoryDocument.Empty; LoadDiagnostic = "Media history was invalid and has been reset."; }
+        catch (JsonException) { try { storage.PreserveInvalid(raw); storage.WriteAtomically(JsonSerializer.Serialize(MediaHistoryDocument.Empty, ConicJsonContext.Default.MediaHistoryDocument)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } _document = MediaHistoryDocument.Empty; LoadDiagnostic = "Media history was invalid and has been reset."; }
     }
     public void RecordOpened(MediaSource source, bool enabled)
     {
@@ -212,7 +211,7 @@ public sealed class MediaHistoryService(IMediaHistoryStorage storage, Func<DateT
         return string.Equals(sourceKey, key, StringComparison.Ordinal);
     }
     public static string KeyFromCanonicalSource(string source) => MediaSourceIdentity.Current.KeyFromCanonicalSource(source);
-    private void Save(MediaHistoryDocument document) { storage.WriteAtomically(JsonSerializer.Serialize(document, Options)); _document = document; }
+    private void Save(MediaHistoryDocument document) { storage.WriteAtomically(JsonSerializer.Serialize(document, ConicJsonContext.Default.MediaHistoryDocument)); _document = document; }
     private static bool RequiresWriteBack(MediaHistoryDocument parsed, MediaHistoryDocument normalized) =>
         parsed.Version != MediaHistoryDocument.CurrentVersion ||
         parsed.Favorites is null ||

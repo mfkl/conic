@@ -59,7 +59,7 @@ internal sealed partial class SettingsViewModel
 
     private static PlayerSettings ResetInterfacePage(PlayerSettings s, PlayerSettings d) => s with
     {
-        Density = d.Density, ControlTimeoutSeconds = d.ControlTimeoutSeconds, ReduceMotion = d.ReduceMotion, AutoHideControls = d.AutoHideControls,
+        ControlTimeoutSeconds = d.ControlTimeoutSeconds, ReduceMotion = d.ReduceMotion, AutoHideControls = d.AutoHideControls,
         ResizeToVideo = d.ResizeToVideo, RememberWindowGeometry = d.RememberWindowGeometry, KeepOnTop = d.KeepOnTop,
         ShowFileNameInTitle = d.ShowFileNameInTitle, OneInstance = d.OneInstance, PauseWhenMinimized = d.PauseWhenMinimized, ShowControlsInFullscreen = d.ShowControlsInFullscreen,
     };

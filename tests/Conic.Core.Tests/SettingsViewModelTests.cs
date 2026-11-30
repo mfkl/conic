@@ -102,8 +102,6 @@ public sealed class SettingsViewModelTests
     }
 
     [Theory]
-    [InlineData("theme", "General")]
-    [InlineData("accent", "General")]
     [InlineData("skip", "Controls")]
     [InlineData("keyboard", "Controls")]
     [InlineData("volume", "Audio")]
@@ -131,13 +129,12 @@ public sealed class SettingsViewModelTests
     public void ExposesPersistedValuesOptionsAndApplyModes()
     {
         SettingsViewModel viewModel = Create(out PlayerSettingsService service);
-        service.Update(s => s with { Theme = "Dark", SkipForwardSeconds = 22 });
+        service.Update(s => s with { SkipForwardSeconds = 22 });
         viewModel.Refresh();
-        Assert.Equal("Dark", viewModel.Theme);
-        Assert.Contains("Compact", viewModel.DensityOptions);
-        Assert.True(viewModel.IsGeneral);
-        // The appearance rows apply at once and carry the "Live" tag.
-        foreach (string key in new[] { nameof(PlayerSettings.Theme), nameof(PlayerSettings.Accent), nameof(PlayerSettings.Density), nameof(PlayerSettings.ReduceMotion) })
+        Assert.Equal(22, viewModel.SkipForwardSeconds);
+        Assert.True(viewModel.IsInterface);
+        // The interface rows apply at once and carry the "Live" tag.
+        foreach (string key in new[] { nameof(PlayerSettings.ControlTimeoutSeconds), nameof(PlayerSettings.ReduceMotion) })
             Assert.Equal("Live", viewModel.LabelFor(key));
         Assert.Equal("Next open", viewModel.LabelFor(nameof(PlayerSettings.DefaultSpeed)));
         Assert.Equal("Restart", viewModel.LabelFor("Unknown"));
@@ -148,11 +145,12 @@ public sealed class SettingsViewModelTests
     {
         SettingsViewModel viewModel = Create(out _);
 
-        Assert.Equal(["General", "Interface", "Privacy", "Controls", "Playback", "Video", "Audio", "Subtitles", "Library", "Network", "Performance", "Advanced"], viewModel.Pages.Select(page => page.Name));
-        Assert.Equal(["App", "App", "App", "App", "Media", "Media", "Media", "Media", "Media", "System", "System", "System"], viewModel.Pages.Select(page => page.Group));
-        Assert.Equal(["General", "Playback", "Network"], viewModel.Pages.Where(page => page.ShowsGroupHeader).Select(page => page.Name));
-        Assert.Equal("General Settings", viewModel.DialogTitle);
-        viewModel.SelectedPage = viewModel.Pages[6];
+        // No General page: its rows were the theme and accent, which follow the system.
+        Assert.Equal(["Interface", "Privacy", "Controls", "Playback", "Video", "Audio", "Subtitles", "Library", "Network", "Performance", "Advanced"], viewModel.Pages.Select(page => page.Name));
+        Assert.Equal(["App", "App", "App", "Media", "Media", "Media", "Media", "Media", "System", "System", "System"], viewModel.Pages.Select(page => page.Group));
+        Assert.Equal(["Interface", "Playback", "Network"], viewModel.Pages.Where(page => page.ShowsGroupHeader).Select(page => page.Name));
+        Assert.Equal("Interface Settings", viewModel.DialogTitle);
+        viewModel.SelectedPage = viewModel.Pages[5];
         Assert.True(viewModel.IsAudio);
         Assert.Equal("Audio Settings", viewModel.DialogTitle);
     }
@@ -167,44 +165,21 @@ public sealed class SettingsViewModelTests
         Assert.Equal(["Audio", "Subtitles"], viewModel.FilteredPages.Select(page => page.Name));
         Assert.Equal(["Audio"], viewModel.Pages.Where(page => page.ShowsGroupHeader).Select(page => page.Name));
         viewModel.Search = "";
-        Assert.Equal(["General", "Playback", "Network"], viewModel.Pages.Where(page => page.ShowsGroupHeader).Select(page => page.Name));
+        Assert.Equal(["Interface", "Playback", "Network"], viewModel.Pages.Where(page => page.ShowsGroupHeader).Select(page => page.Name));
     }
 
     [Fact]
-    public void ThemeAndAccentChoicesApplyAndMirrorTheSettings()
-    {
-        SettingsViewModel viewModel = Create(out PlayerSettingsService service);
-
-        Assert.Equal(["Theme Dark", "Theme Light", "Theme System"], viewModel.ThemeChoices.Select(choice => choice.AutomationName));
-        Assert.Equal(AccentPalette.Colors.Select(color => $"Accent color {color.Name}"), viewModel.AccentChoices.Select(choice => choice.AutomationName));
-        Assert.Equal("Dark", Assert.Single(viewModel.ThemeChoices, choice => choice.IsSelected).Value);
-        Assert.Equal(AccentPalette.DefaultHex, Assert.Single(viewModel.AccentChoices, choice => choice.IsSelected).Value);
-
-        viewModel.ThemeChoices[1].IsSelected = true;
-        viewModel.AccentChoices[5].IsSelected = true;
-        // A radio button that is unchecked writes false; that changes nothing.
-        viewModel.ThemeChoices[1].IsSelected = false;
-
-        Assert.Equal("Light", service.Current.Theme);
-        Assert.Equal(AccentPalette.Colors[5].Hex, service.Current.Accent);
-        Assert.Equal("Light", Assert.Single(viewModel.ThemeChoices, choice => choice.IsSelected).Value);
-        Assert.Equal(AccentPalette.Colors[5].Hex, Assert.Single(viewModel.AccentChoices, choice => choice.IsSelected).Value);
-
-        service.Update(s => s with { Theme = "System", Accent = AccentPalette.Colors[2].Hex });
-        viewModel.Refresh();
-        Assert.Equal("System", Assert.Single(viewModel.ThemeChoices, choice => choice.IsSelected).Value);
-        Assert.Equal(AccentPalette.Colors[2].Hex, Assert.Single(viewModel.AccentChoices, choice => choice.IsSelected).Value);
-    }
-
-    [Fact]
-    public void FailedChoiceWriteKeepsTheCheckedChoiceInEffect()
+    public void AFailedWriteShowsTheValueInEffectAgain()
     {
         SettingsViewModel viewModel = new(new PlayerSettingsService(new ThrowingStorage()));
+        List<string?> changed = [];
+        viewModel.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
 
-        viewModel.AccentChoices[3].IsSelected = true;
+        viewModel.SkipForwardSeconds = 45;
 
         Assert.True(viewModel.HasError);
-        Assert.Equal(AccentPalette.DefaultHex, Assert.Single(viewModel.AccentChoices, choice => choice.IsSelected).Value);
+        Assert.Equal(PlayerSettings.Default.SkipForwardSeconds, viewModel.SkipForwardSeconds);
+        Assert.Contains(nameof(SettingsViewModel.SkipForwardSeconds), changed);
     }
 
     [Fact]
@@ -224,10 +199,9 @@ public sealed class SettingsViewModelTests
             viewModel.ResetPageCommand.Execute(null);
         }
 
-        Reset("General");
-        Assert.Equal(("Dark", AccentPalette.DefaultHex, "Compact"), (service.Current.Theme, service.Current.Accent, service.Current.Density));
+        // The Avalonia app's appearance, kept in the same file, is never reset by a page.
         Reset("Interface");
-        Assert.Equal(("Comfortable", false, "Light"), (service.Current.Density, service.Current.ReduceMotion, service.Current.Theme));
+        Assert.Equal((false, "Light", "#1B5DD3", "Compact"), (service.Current.ReduceMotion, service.Current.Theme, service.Current.Accent, service.Current.Density));
         Reset("Privacy");
         Assert.Equal((true, 30), (service.Current.RememberRecentMedia, service.Current.SkipForwardSeconds));
         Reset("Controls");

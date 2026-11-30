@@ -4,6 +4,9 @@ namespace Player.Application;
 
 public enum SettingApplyMode { Live, NextOpen, Restart }
 
+// Theme, Density and Accent are the Avalonia app's appearance. The native
+// apps follow the system and show none of them, but keep them in the
+// document, which both apps read from the same profile.
 public sealed record PlayerSettings(
     int Version,
     bool ResumePlayback,

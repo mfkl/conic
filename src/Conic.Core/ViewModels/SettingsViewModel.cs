@@ -50,16 +50,9 @@ internal sealed partial class SettingsViewModel : INotifyPropertyChanged
         ResetAllCommand = new RelayCommand(_ => ConfirmOrResetAll());
         CancelResetCommand = new RelayCommand(_ => ConfirmReset = false);
         ResetAllShortcutsCommand = new RelayCommand(_ => ResetAllShortcuts());
-        ThemeChoices = PlayerSettings.Themes
-            .Select(theme => new SettingChoice(theme, theme, $"Theme {theme}", value => Theme = value))
-            .ToArray();
-        AccentChoices = AccentPalette.Colors
-            .Select(color => new SettingChoice(color.Hex, color.Name, $"Accent color {color.Name}", value => Accent = value, color.Hex))
-            .ToArray();
         RefreshShortcutRows();
         InitializeNavigationCommands();
         UpdateGroupHeaders();
-        RefreshChoices();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -69,8 +62,7 @@ internal sealed partial class SettingsViewModel : INotifyPropertyChanged
     // keywords; the first match is selected.
     public IReadOnlyList<SettingsPage> Pages { get; } =
     [
-        new("General", "App", "Preferences", "appearance theme dark light system accent color colour"),
-        new("Interface", "App", "Interface", "density compact comfortable controls hide auto-hide timeout reduce motion accessibility animation window size position remember keep on top above always title bar file name fullscreen minimized pause resize fit video"),
+        new("Interface", "App", "Interface", "controls hide auto-hide timeout reduce motion accessibility animation window size position remember keep on top above always title bar file name fullscreen minimized pause resize fit video"),
         new("Privacy", "App", "Privacy", "history recent media resume positions clear remember forget"),
         new("Controls", "App", "Hotkeys", "keyboard shortcuts hotkeys commands skip backward forward seconds very short medium long mouse click double click scroll wheel horizontal reverse direction"),
         new("Playback", "Media", "Playback", "continue resume left off position near end start playing autoplay paused speed default rate language audio subtitle repeat loop shuffle random order stop after each item finishes quit home seek precisely fast avi repair index"),
@@ -83,13 +75,10 @@ internal sealed partial class SettingsViewModel : INotifyPropertyChanged
         new("Advanced", "System", "Info", "engine diagnostics media information codec streams messages log logging verbose verbosity debug"),
     ];
 
-    public IReadOnlyList<string> DensityOptions { get; } = ["Comfortable", "Compact"];
     // The design's range: 0.25 to 2 in 0.25 steps, as the playback panel's slider.
     public IReadOnlyList<string> SpeedOptions { get; } = Enumerable.Range(1, (int)(PlayerSettings.MaximumDefaultSpeed * 4))
         .Select(step => (step / 4d).ToString(System.Globalization.CultureInfo.InvariantCulture))
         .ToArray();
-    public IReadOnlyList<SettingChoice> ThemeChoices { get; }
-    public IReadOnlyList<SettingChoice> AccentChoices { get; }
 
     public IEnumerable<SettingsPage> FilteredPages => Pages.Where(page => page.Matches(Search));
 
@@ -101,12 +90,11 @@ internal sealed partial class SettingsViewModel : INotifyPropertyChanged
             if (value is null || !Set(ref _selectedPage, value)) return;
             ConfirmReset = false;
             if (IsAudio) RefreshAudioDevices();
-            foreach (string property in new[] { nameof(IsGeneral), nameof(IsInterface), nameof(IsPrivacy), nameof(IsControls), nameof(IsPlayback), nameof(IsVideo), nameof(IsAudio), nameof(IsSubtitles), nameof(IsLibrary), nameof(IsNetwork), nameof(ShowsProxyOnNetwork), nameof(ShowsSecurityOnNetwork), nameof(IsPerformance), nameof(IsAdvanced), nameof(DialogTitle), nameof(CanResetPage) })
+            foreach (string property in new[] { nameof(IsInterface), nameof(IsPrivacy), nameof(IsControls), nameof(IsPlayback), nameof(IsVideo), nameof(IsAudio), nameof(IsSubtitles), nameof(IsLibrary), nameof(IsNetwork), nameof(ShowsProxyOnNetwork), nameof(ShowsSecurityOnNetwork), nameof(IsPerformance), nameof(IsAdvanced), nameof(DialogTitle), nameof(CanResetPage) })
                 Notify(property);
         }
     }
 
-    public bool IsGeneral => SelectedPage.Name == "General";
     public bool IsInterface => SelectedPage.Name == "Interface";
     public bool IsPrivacy => SelectedPage.Name == "Privacy";
     public bool IsControls => SelectedPage.Name == "Controls";
@@ -191,9 +179,6 @@ internal sealed partial class SettingsViewModel : INotifyPropertyChanged
     public bool RememberResumeHistory { get => _service.Current.RememberResumeHistory; set => Update(s => s with { RememberResumeHistory = value }); }
     public decimal ResumeMinimumElapsedSeconds { get => _service.Current.ResumeMinimumElapsedSeconds; set => Update(s => s with { ResumeMinimumElapsedSeconds = (int)value }); }
     public decimal ResumeMaximumRemainingSeconds { get => _service.Current.ResumeMaximumRemainingSeconds; set => Update(s => s with { ResumeMaximumRemainingSeconds = (int)value }); }
-    public string Theme { get => _service.Current.Theme; set => Update(s => s with { Theme = value }); }
-    public string Accent { get => _service.Current.Accent; set => Update(s => s with { Accent = value }); }
-    public string Density { get => _service.Current.Density; set => Update(s => s with { Density = value }); }
     public decimal ControlTimeoutSeconds { get => _service.Current.ControlTimeoutSeconds; set => Update(s => s with { ControlTimeoutSeconds = (int)value }); }
     public bool ReduceMotion { get => _service.Current.ReduceMotion; set => Update(s => s with { ReduceMotion = value }); }
     public bool AutoHideControls { get => _service.Current.AutoHideControls; set => Update(s => s with { AutoHideControls = value }); }
@@ -207,12 +192,11 @@ internal sealed partial class SettingsViewModel : INotifyPropertyChanged
 
     public void Refresh()
     {
-        foreach (string name in new[] { nameof(ResumePlayback), nameof(RememberVolume), nameof(RememberRecentMedia), nameof(RememberResumeHistory), nameof(ResumeMinimumElapsedSeconds), nameof(ResumeMaximumRemainingSeconds), nameof(Theme), nameof(Accent), nameof(Density), nameof(IsCompactDensity), nameof(ControlTimeoutSeconds), nameof(ReduceMotion), nameof(AutoHideControls), nameof(DefaultSpeed), nameof(SkipBackwardSeconds), nameof(SkipForwardSeconds), nameof(AudioOutputModule), nameof(AudioPassthrough) })
+        foreach (string name in new[] { nameof(ResumePlayback), nameof(RememberVolume), nameof(RememberRecentMedia), nameof(RememberResumeHistory), nameof(ResumeMinimumElapsedSeconds), nameof(ResumeMaximumRemainingSeconds), nameof(ControlTimeoutSeconds), nameof(ReduceMotion), nameof(AutoHideControls), nameof(DefaultSpeed), nameof(SkipBackwardSeconds), nameof(SkipForwardSeconds), nameof(AudioOutputModule), nameof(AudioPassthrough) })
             Notify(name);
         foreach (string name in EngineRowProperties.Concat(SubtitleRowProperties).Concat(InterfaceRowProperties))
             Notify(name);
         RefreshAudioRows();
-        RefreshChoices();
     }
 
     private void Update(Func<PlayerSettings, PlayerSettings> update)
@@ -221,15 +205,9 @@ internal sealed partial class SettingsViewModel : INotifyPropertyChanged
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             ErrorMessage = "Settings could not be saved. Your previous settings are still active.";
-            // A choice that was just checked goes back to the value in effect.
-            RefreshChoices();
+            // The row that was just changed goes back to the value in effect.
+            Refresh();
         }
-    }
-
-    private void RefreshChoices()
-    {
-        foreach (SettingChoice choice in ThemeChoices) choice.Sync(choice.Value == _service.Current.Theme);
-        foreach (SettingChoice choice in AccentChoices) choice.Sync(choice.Value == _service.Current.Accent);
     }
 
     // Each page resets what it shows; Controls also restores the default
@@ -244,7 +222,6 @@ internal sealed partial class SettingsViewModel : INotifyPropertyChanged
             return;
         }
         Update(s =>
-            IsGeneral ? s with { Theme = defaults.Theme, Accent = defaults.Accent } :
             IsInterface ? ResetInterfacePage(s, defaults) :
             IsPrivacy ? s with { RememberRecentMedia = defaults.RememberRecentMedia, RememberResumeHistory = defaults.RememberResumeHistory } :
             IsPlayback ? ResetPlaybackPage(s, defaults) :

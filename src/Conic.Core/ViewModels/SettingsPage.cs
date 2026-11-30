@@ -38,36 +38,3 @@ internal sealed class SettingsPage(string name, string group, string icon, strin
 
     public event PropertyChangedEventHandler? PropertyChanged;
 }
-
-/// <summary>
-/// One option of a single-choice setting shown as radio buttons (the Theme
-/// segments, the accent swatches). Checking it applies the setting;
-/// <see cref="Sync"/> mirrors the value in effect.
-/// </summary>
-internal sealed class SettingChoice(string value, string label, string automationName, Action<string> select, string? color = null) : INotifyPropertyChanged
-{
-    private bool _isSelected;
-
-    public string Value { get; } = value;
-    public string Label { get; } = label;
-    public string AutomationName { get; } = automationName;
-    /// <summary>The swatch color (<c>#RRGGBB</c>) of an accent choice.</summary>
-    public string? Color { get; } = color;
-
-    public bool IsSelected
-    {
-        get => _isSelected;
-        // Radio buttons also write false to the one they uncheck; only a
-        // newly checked choice changes the setting.
-        set { if (value && !_isSelected) select(Value); }
-    }
-
-    internal void Sync(bool selected)
-    {
-        if (_isSelected == selected) return;
-        _isSelected = selected;
-        PropertyChanged?.Invoke(this, new(nameof(IsSelected)));
-    }
-
-    public event PropertyChangedEventHandler? PropertyChanged;
-}

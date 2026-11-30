@@ -2,33 +2,19 @@
   "dotnetSdk": "10.0.102",
   "vlc": {
     "repository": "videolan/vlc",
-    "version": "3.0.24",
-    "sourceCommit": "6de05adcbaf2e8b85fe86aad4169393098628119",
-    "moduleAbi": "3_0_0f",
+    "version": "4.0.0-dev",
+    "sourceCommit": "c5d6cdb85e",
+    "apiVersion": "4.0.6",
     "windows": {
-      "url": "https://download.videolan.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.zip",
-      "sha256": "fcf30850371ad10c9373cc4f0f4501e7dee49e3e9ae9f20c72fb2661a1ca6323"
-    },
-    "linux": {
-      "snap": "vlc",
-      "revision": 4472,
-      "sha256": "27fd7f7b6641a976060b0c9fbeb78e61a3f557947259db30548700e59793219d"
-    },
-    "macos": {
-      "arm64": {
-        "url": "https://download.videolan.org/pub/videolan/vlc/3.0.24/macosx/vlc-3.0.24-arm64.dmg",
-        "sha256": "64a89d93cdd30b0e97131743e246373db82d6826ea882d265d46d74b136da2b7"
-      },
-      "x64": {
-        "url": "https://download.videolan.org/pub/videolan/vlc/3.0.24/macosx/vlc-3.0.24-intel64.dmg",
-        "sha256": "1ef6c903e2dc026d4e58ddf7b2a9ed0eb6f8caf80a9a9f46f96490340b962707"
-      }
+      "url": "https://artifacts.videolan.org/vlc/nightly-win64/20261130-0424/vlc-4.0.0-dev-win64-c5d6cdb8.zip",
+      "sha256": "5e917442de267f498bd09960135616eb797285480f81ef6f18f67007bfd9d357",
+      "directory": "vlc-4.0.0-dev"
     }
   },
   "vlclr": {
     "repository": "mfkl/vlclr",
-    "branch": "3.x",
-    "commit": "52347c42293e59dd2e4fe39a1ffe92a8a6540203",
+    "branch": "main",
+    "commit": "23cc81ae82718ed0277374250d2e652d1a6e749f",
     "consumption": "submodule",
     "path": "external/vlclr"
   }

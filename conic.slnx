@@ -1,8 +1,15 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Conic.Core/Conic.Core.csproj" />
+    <Project Path="src/Conic.Engine.Vlc4/Conic.Engine.Vlc4.csproj" />
+    <Project Path="src/Conic.Control/Conic.Control.csproj" />
+  </Folder>
+  <Folder Name="/external/">
+    <Project Path="external/vlclr/src/VLCLR/VLCLR.csproj" />
+    <Project Path="external/vlclr/src/VLCLR.Generators/VLCLR.Generators.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Conic.Core.Tests/Conic.Core.Tests.csproj" />
+    <Project Path="tests/Conic.Engine.Vlc4.Tests/Conic.Engine.Vlc4.Tests.csproj" />
   </Folder>
 </Solution>

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The VLC 4 engine every platform app shares: it starts VLC 4 cores, takes
+    their main playlist from the Conic.Control interface plugin and drives
+    vlc_playlist and vlc_player through VLCLR's generated bindings.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Conic.Core\Conic.Core.csproj" />
+    <ProjectReference Include="..\..\external\vlclr\src\VLCLR\VLCLR.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Conic.Engine.Vlc4.Tests" />
+  </ItemGroup>
+
+</Project>

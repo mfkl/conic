@@ -41,6 +41,9 @@ internal sealed unsafe class ControlBar : LayeredWindow
     public ControlBar(Window owner, PlayerPresentationViewModel player)
         : base(owner) => _player = player;
 
+    /// <summary>A seek or volume drag is under way.</summary>
+    public bool IsDragging => _drag != DragKind.None;
+
     private enum DragKind { None, Seek, Volume }
 
     private enum HitKind { Button, Seek, Volume }

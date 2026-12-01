@@ -10,32 +10,29 @@ using MenuItem = Conic.Win32.MenuItem;
 namespace Conic.Windows;
 
 /// <summary>
-/// The player window: the menu bar, recent media, the seek bar and the
-/// transport controls, all standard Windows controls bound to the shared
-/// <see cref="PlayerPresentationViewModel"/>. Video comes in gate 4.
+/// The player window: the menu bar, recent media when nothing plays, and
+/// the video under Conic's floating control bar, bound to the shared
+/// <see cref="PlayerPresentationViewModel"/>. The menus and lists are
+/// standard Windows controls; Conic draws only the chrome over the video.
 /// </summary>
 internal sealed unsafe class MainWindow : Window
 {
     private const int FirstMenuId = 1000;
+    private const nuint ChromeTimer = 1;
+    private const uint ChromeTimerMilliseconds = 250;
     private readonly PlayerPresentationViewModel _player;
     private readonly PlayerSettingsService _settings;
     private readonly MenuBar _menu;
     private readonly Dictionary<int, PlayerMenuItem> _menuItems = [];
     private readonly ListView _recent;
     private readonly VideoView _video;
-    private readonly Label _elapsed;
-    private readonly Slider _seek;
-    private readonly Label _duration;
-    private readonly Button _open;
-    private readonly Button _playPause;
-    private readonly Button _stop;
-    private readonly Button _back;
-    private readonly Button _forward;
-    private readonly Label _nowPlaying;
-    private readonly Button _mute;
-    private readonly Slider _volume;
+    private readonly ControlBar _bar;
+    // The bar overlays the video in a window too, so it may hide there.
+    private readonly ChromeVisibilityController _chrome = new(overlaysInWindow: true);
     private IReadOnlyList<RecentMediaEntry> _recentItems = [];
-    private readonly ControlBar? _bar;
+    private POINT _lastCursor;
+    private long _lastActivity = Environment.TickCount64;
+    private bool _menuOpen;
 
     /// <summary>The window VLC draws the video into.</summary>
     public nint VideoHandle => (nint)_video.Handle;
@@ -60,93 +57,47 @@ internal sealed unsafe class MainWindow : Window
             if (index >= 0 && index < _recentItems.Count)
                 _player.Registry.Execute(PlayerCommandId.OpenRecent, _recentItems[index].Source);
         };
-
-        _elapsed = new Label(this, "00:00");
-        _seek = new Slider(this, 1000);
-        _duration = new Label(this, "00:00", alignRight: true);
-        _seek.DragStarted += _player.BeginSeek;
-        _seek.Dragging += value => _player.Position = value / 1000d;
-        _seek.Changed += value =>
-        {
-            _player.Position = value / 1000d;
-            if (_player.IsSeeking) _player.CommitSeek();
-        };
-
-        _open = new Button(this, "Open…");
-        _playPause = new Button(this, "Play");
-        _stop = new Button(this, "Stop");
-        _back = new Button(this, _player.SkipBackwardLabel);
-        _forward = new Button(this, _player.SkipForwardLabel);
-        _nowPlaying = new Label(this);
-        _mute = new Button(this, "Mute");
-        _volume = new Slider(this, (int)AudioEngineOptions.MaximumVolumeLimit);
-        _open.Click += () => _player.Registry.Execute(PlayerCommandId.OpenMedia);
-        _playPause.Click += () => _player.Registry.Execute(PlayerCommandId.TogglePause);
-        _stop.Click += () => _player.Registry.Execute(PlayerCommandId.Stop);
-        _back.Click += () => _player.Registry.Execute(PlayerCommandId.SkipBackward);
-        _forward.Click += () => _player.Registry.Execute(PlayerCommandId.SkipForward);
-        _mute.Click += () => _player.Registry.Execute(PlayerCommandId.ToggleMute);
-        _volume.Dragging += value => _player.Volume = value;
-        _volume.Changed += value => _player.Volume = value;
-
-        // Option B (the default): Conic's control bar floats over the video.
-        // CONIC_CHROME=native keeps option A, standard controls below it.
-        if (Environment.GetEnvironmentVariable("CONIC_CHROME") != "native")
-        {
-            _bar = new ControlBar(this, _player);
-            foreach (Control control in NativeTransport)
-                control.IsVisible = false;
-        }
+        _bar = new ControlBar(this, _player);
 
         _player.PropertyChanged += OnPlayerChanged;
         _player.AboutRequested += (_, _) => ShowAbout();
         ui.PreTranslate = OnKey;
+        SetTimer(Handle, ChromeTimer, ChromeTimerMilliseconds, null);
         Refresh();
     }
 
-    private Control[] NativeTransport => [_elapsed, _seek, _duration, _open, _playPause, _stop, _back, _forward, _nowPlaying, _mute, _volume];
-
     protected override LRESULT? OnMessage(uint message, WPARAM wParam, LPARAM lParam)
     {
-        // The bar is a window of its own: it follows this one.
-        if (message is WM.WM_MOVE or WM.WM_WINDOWPOSCHANGED)
-            PlaceBar();
+        switch (message)
+        {
+            // The bar is a window of its own: it follows this one.
+            case WM.WM_MOVE:
+            case WM.WM_WINDOWPOSCHANGED:
+                PlaceBar();
+                break;
+            case WM.WM_ENTERMENULOOP:
+                _menuOpen = true;
+                WakeChrome();
+                break;
+            case WM.WM_EXITMENULOOP:
+                _menuOpen = false;
+                _lastActivity = Environment.TickCount64;
+                break;
+            case WM.WM_TIMER when wParam == ChromeTimer:
+                UpdateChrome();
+                return 0;
+        }
         return null;
     }
 
     protected override void OnLayout(int width, int height)
     {
-        int margin = Scale(12), gap = Scale(8), row = Scale(30), time = Scale(64);
-        int buttons = height - margin - row;
-        int seek = buttons - gap - row;
-        if (_bar is not null)
-        {
-            // The video fills the window, the recent list keeps a margin.
-            _video.SetBounds(0, 0, width, height);
-            _recent.SetBounds(margin, margin, width - 2 * margin, height - 2 * margin);
-            _recent.FitColumns();
-            PlaceBar();
-            return;
-        }
-        _recent.SetBounds(margin, margin, width - 2 * margin, seek - gap - margin);
+        int margin = Scale(12);
+        // The video fills the window; the recent list keeps a margin.
+        _video.SetBounds(0, 0, width, height);
+        _recent.SetBounds(margin, margin, width - 2 * margin, height - 2 * margin);
         _recent.FitColumns();
-        _video.SetBounds(margin, margin, width - 2 * margin, seek - gap - margin);
-
-        _elapsed.SetBounds(margin, seek, time, row);
-        _seek.SetBounds(margin + time + gap, seek, width - 2 * (margin + time + gap), row);
-        _duration.SetBounds(width - margin - time, seek, time, row);
-
-        int x = margin;
-        foreach ((Control control, int size) in new (Control, int)[] { (_open, 88), (_playPause, 88), (_stop, 88), (_back, 56), (_forward, 56) })
-        {
-            control.SetBounds(x, buttons, Scale(size), row);
-            x += Scale(size) + gap;
-        }
-        int volume = Scale(140), mute = Scale(88);
-        int right = width - margin;
-        _volume.SetBounds(right - volume, buttons, volume, row);
-        _mute.SetBounds(right - volume - gap - mute, buttons, mute, row);
-        _nowPlaying.SetBounds(x + gap, buttons, right - volume - 2 * gap - mute - x - gap, row);
+        PlaceBar();
     }
 
     protected override void OnMenuOpening(HMENU menu)
@@ -170,7 +121,11 @@ internal sealed unsafe class MainWindow : Window
             ShowWindow(Handle, SW.SW_MINIMIZE);
     }
 
-    protected override void OnClosed() => UiThread.Quit();
+    protected override void OnClosed()
+    {
+        KillTimer(Handle, ChromeTimer);
+        UiThread.Quit();
+    }
 
     private IReadOnlyList<MenuItem> BuildMenu(IReadOnlyList<PlayerMenuItem> items)
     {
@@ -206,6 +161,7 @@ internal sealed unsafe class MainWindow : Window
         MSG* key = (MSG*)message;
         if (key->message is not (WM.WM_KEYDOWN or WM.WM_SYSKEYDOWN) || GetAncestor(key->hwnd, GA.GA_ROOT) != Handle)
             return false;
+        WakeChrome();
         if (Keys.Gesture(key->wParam) is not { } gesture)
             return false;
         IReadOnlyDictionary<PlayerCommandId, string> shortcuts =
@@ -217,17 +173,6 @@ internal sealed unsafe class MainWindow : Window
 
     private void Refresh()
     {
-        Update(_elapsed, _player.ElapsedText);
-        Update(_duration, _player.DurationText);
-        if (!_seek.IsDragging) _seek.Value = (int)Math.Round(_player.Position * 1000);
-        _seek.IsEnabled = _player.CanSeek;
-        Update(_playPause, _player.IsPlaying ? "Pause" : "Play");
-        _playPause.IsEnabled = _player.CanTogglePlayback;
-        _stop.IsEnabled = _player.HasPlayableMedia;
-        Update(_mute, _player.IsMuted ? "Unmute" : "Mute");
-        if (!_volume.IsDragging) _volume.Value = (int)Math.Round(_player.Volume);
-        string title = _player.HasPlayableMedia ? _player.MediaTitle : string.Empty;
-        Update(_nowPlaying, title);
         // The video takes the recent list's place while media is loaded.
         if (_video.IsVisible != _player.HasPlayableMedia)
         {
@@ -235,37 +180,74 @@ internal sealed unsafe class MainWindow : Window
             _recent.IsVisible = !_player.HasPlayableMedia;
             PlaceBar();
         }
-        Title = title.Length == 0 ? "Conic" : $"{_player.TitleBarText} - Conic";
+        _chrome.SetPlaybackState(_player.IsPlaying, _settings.Current.AutoHideControls);
+        string title = _player.HasPlayableMedia ? _player.TitleBarText : string.Empty;
+        Title = title.Length == 0 ? "Conic" : $"{title} - Conic";
         if (!ReferenceEquals(_recentItems, _player.RecentItems))
         {
             _recentItems = _player.RecentItems;
             _recent.ItemCount = _recentItems.Count;
         }
-        _bar?.Invalidate();
+        ShowBarIfWanted();
+        _bar.Invalidate();
     }
 
-    /// <summary>Puts the floating bar over the bottom of the video, or hides it.</summary>
+    /// <summary>
+    /// Every quarter second: a pointer that moved over the window shows the
+    /// bar; after the Settings › Interface timeout without one, it hides,
+    /// unless the pointer is on it, a seek is dragged or a menu is open.
+    /// </summary>
+    private void UpdateChrome()
+    {
+        POINT cursor;
+        GetCursorPos(&cursor);
+        bool moved = cursor.x != _lastCursor.x || cursor.y != _lastCursor.y;
+        _lastCursor = cursor;
+        if (moved && IsOverWindow(cursor))
+        {
+            WakeChrome();
+            return;
+        }
+        long idle = Environment.TickCount64 - _lastActivity;
+        if (_chrome.IsVisible && idle >= _settings.Current.ControlTimeoutSeconds * 1000L
+            && _chrome.TryHide(seekDragging: _bar.IsDragging, menuOpen: _menuOpen, chromePointerOver: _bar.Contains(cursor), chromeFocused: false))
+        {
+            ShowBarIfWanted();
+        }
+    }
+
+    private void WakeChrome()
+    {
+        _lastActivity = Environment.TickCount64;
+        if (_chrome.IsVisible) return;
+        _chrome.Wake();
+        ShowBarIfWanted();
+    }
+
+    private bool IsOverWindow(POINT cursor)
+    {
+        RECT window;
+        GetWindowRect(Handle, &window);
+        return cursor.x >= window.left && cursor.x < window.right && cursor.y >= window.top && cursor.y < window.bottom;
+    }
+
+    private void ShowBarIfWanted() => _bar.IsVisible = _video.IsVisible && !IsIconic(Handle) && _chrome.IsVisible;
+
+    /// <summary>Puts the floating bar over the bottom of the video.</summary>
     private void PlaceBar()
     {
         if (_bar is null)
             return;
-        if (!_video.IsVisible || IsIconic(Handle))
+        if (_video.IsVisible && !IsIconic(Handle))
         {
-            _bar.IsVisible = false;
-            return;
+            RECT video;
+            GetWindowRect(_video.Handle, &video);
+            int margin = Scale(ControlBar.MarginDip);
+            int width = Math.Min(video.right - video.left - 2 * margin, Scale(ControlBar.MaximumWidthDip));
+            int height = Scale(ControlBar.HeightDip);
+            _bar.SetBounds(video.left + (video.right - video.left - width) / 2, video.bottom - margin - height, width, height);
         }
-        RECT video;
-        GetWindowRect(_video.Handle, &video);
-        int margin = Scale(ControlBar.MarginDip);
-        int width = Math.Min(video.right - video.left - 2 * margin, Scale(ControlBar.MaximumWidthDip));
-        int height = Scale(ControlBar.HeightDip);
-        _bar.SetBounds(video.left + (video.right - video.left - width) / 2, video.bottom - margin - height, width, height);
-        _bar.IsVisible = true;
-    }
-
-    private static void Update(Control control, string text)
-    {
-        if (control.Text != text) control.Text = text;
+        ShowBarIfWanted();
     }
 
     private string RecentCell(int row, int column)

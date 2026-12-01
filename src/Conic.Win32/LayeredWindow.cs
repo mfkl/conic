@@ -59,6 +59,10 @@ public abstract unsafe class LayeredWindow
         }
     }
 
+    /// <summary>Whether the window shows and covers <paramref name="point"/>, in screen pixels.</summary>
+    public bool Contains(POINT point) =>
+        _visible && point.x >= _x && point.x < _x + _width && point.y >= _y && point.y < _y + _height;
+
     /// <summary>Places the window, in screen pixels.</summary>
     public void SetBounds(int x, int y, int width, int height)
     {

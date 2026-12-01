@@ -2,13 +2,16 @@ namespace Player.Application;
 
 /// <summary>
 /// Pure playback chrome visibility policy, driven by UI interaction state.
-/// In a normal window the title bar and control bar are docked around the
-/// video and never hide. They only overlay the video, and so auto-hide, in
-/// fullscreen and picture in picture, unless Settings › Interface › Auto-hide
-/// the controls is off.
+/// Where the control bar is docked beside the video in a normal window, it
+/// never hides there; it overlays the video, and so auto-hides, in
+/// fullscreen and picture in picture, unless Settings › Interface ›
+/// Auto-hide the controls is off. Where it floats over the video in a
+/// window too (<c>overlaysInWindow</c>), it auto-hides there as well.
 /// </summary>
-public sealed class ChromeVisibilityController
+public sealed class ChromeVisibilityController(bool overlaysInWindow = false)
 {
+    public bool OverlaysInWindow { get; } = overlaysInWindow;
+
     public bool IsFullscreen { get; private set; }
     public bool IsPictureInPicture { get; private set; }
     /// <summary>Hide UI (VLC's minimal interface): the bars overlay the video in a window too.</summary>
@@ -18,7 +21,7 @@ public sealed class ChromeVisibilityController
     public bool IsVisible { get; private set; } = true;
 
     /// <summary>The chrome is drawn over the video instead of beside it.</summary>
-    public bool OverlaysVideo => IsFullscreen || IsPictureInPicture || IsMinimal;
+    public bool OverlaysVideo => OverlaysInWindow || IsFullscreen || IsPictureInPicture || IsMinimal;
 
     /// <summary>The chrome hides after inactivity when nothing holds it.</summary>
     public bool HidesAutomatically => OverlaysVideo && IsPlaying && AutoHide;

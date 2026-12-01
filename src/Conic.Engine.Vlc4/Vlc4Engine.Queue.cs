@@ -33,7 +33,8 @@ public sealed unsafe partial class Vlc4Engine
     private int _queueDirty;
     private PlaybackQueueState _queueState = PlaybackQueueState.Initial;
 
-    private readonly record struct QueueEntry(string Source, string Title);
+    /// <param name="Title">The media's title meta, or null: the shared state then names it by its file.</param>
+    private readonly record struct QueueEntry(string Source, string? Title);
 
     public PlaybackQueueState QueueState => Volatile.Read(ref _queueState);
 
@@ -165,9 +166,11 @@ public sealed unsafe partial class Vlc4Engine
                 ulong id = VlcPlaylistItem.GetId(item);
                 InputItem* media = VlcPlaylistItem.GetMedia(item);
                 string source = _sources.TryGetValue(id, out string? given) ? given : SourceOf(media);
-                string title = TakeString(InputItem.GetTitleFbName(media)) ?? Path.GetFileName(source);
+                string? title = TakeString(InputItem.GetMeta(media, MetaType.Title));
+                // The queue shows VLC's name: the title, else the file name.
+                string name = TakeString(InputItem.GetTitleFbName(media)) ?? Path.GetFileName(source);
                 entries[id] = new QueueEntry(source, title);
-                items.Add(new QueueItem(id.ToString(CultureInfo.InvariantCulture), title, source, (int)index, (int)index == current));
+                items.Add(new QueueItem(id.ToString(CultureInfo.InvariantCulture), name, source, (int)index, (int)index == current));
             }
             repeat = VlcPlaylist.GetPlaybackRepeat(core.Playlist);
             order = VlcPlaylist.GetPlaybackOrder(core.Playlist);
@@ -195,7 +198,10 @@ public sealed unsafe partial class Vlc4Engine
             return;
         next = next with { Version = ++_queueVersion };
         Volatile.Write(ref _queueState, next);
-        QueueStateChanged?.Invoke(this, next);
+        if (_events is { } context)
+            context.Post(_ => QueueStateChanged?.Invoke(this, next), null);
+        else
+            QueueStateChanged?.Invoke(this, next);
         // The title follows the item that plays now.
         MarkDirty();
     }

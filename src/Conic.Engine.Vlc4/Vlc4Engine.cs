@@ -28,6 +28,8 @@ public sealed unsafe partial class Vlc4Engine : IMediaEngine, IPlayerTransport, 
     private readonly AutoResetEvent _wake = new(false);
     private readonly IReadOnlyList<string> _baseArguments;
     private readonly Thread _thread;
+    // The caller's context (the UI thread's) when it has one: queue events go there.
+    private readonly SynchronizationContext? _events = SynchronizationContext.Current;
     private GCHandle _self;
     private IReadOnlyList<string> _openArguments = [];
     private int _dirty;

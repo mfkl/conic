@@ -17,6 +17,8 @@
 
   <ItemGroup>
     <PackageReference Include="TerraFX.Interop.Windows" Version="10.0.26100.6" />
+    <!-- The shared icons it draws. -->
+    <ProjectReference Include="../Conic.Core/Conic.Core.csproj" />
   </ItemGroup>
 
 </Project>

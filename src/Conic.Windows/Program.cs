@@ -46,6 +46,7 @@ internal static unsafe class Program
             engine,
             new FileDialogs(() => window?.Handle ?? HWND.NULL),
             openTestMedia: () => { },
+            toggleFullscreen: () => window?.ToggleFullscreen(),
             settings: settings,
             history: history,
             volumeMemory: new FileVolumeMemory(PlayerProfile.FilePath("volume.json")));

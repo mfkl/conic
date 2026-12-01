@@ -22,6 +22,9 @@ public sealed unsafe class MenuBar
 
     public void AttachTo(Window window) => SetMenu(window.Handle, Handle);
 
+    /// <summary>Takes the menu bar off the window (full screen) without destroying it.</summary>
+    public static void DetachFrom(Window window) => SetMenu(window.Handle, HMENU.NULL);
+
     /// <summary>The command ids of a popup menu (the one about to open in WM_INITMENUPOPUP).</summary>
     public IReadOnlyList<int> ItemsOf(HMENU popup) => _popupItems.TryGetValue((nint)popup, out List<int>? ids) ? ids : [];
 

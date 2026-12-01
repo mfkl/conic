@@ -33,6 +33,9 @@ internal sealed unsafe class MainWindow : Window
     private POINT _lastCursor;
     private long _lastActivity = Environment.TickCount64;
     private bool _menuOpen;
+    private bool _fullscreen;
+    private WINDOWPLACEMENT _windowedPlacement;
+    private nint _windowedStyle;
 
     /// <summary>The window VLC draws the video into.</summary>
     public nint VideoHandle => (nint)_video.Handle;
@@ -121,6 +124,42 @@ internal sealed unsafe class MainWindow : Window
             ShowWindow(Handle, SW.SW_MINIMIZE);
     }
 
+    /// <summary>
+    /// Full screen: the window loses its frame and menu bar and covers its
+    /// monitor; leaving it restores both and the window's place.
+    /// </summary>
+    public void ToggleFullscreen()
+    {
+        if (!_fullscreen)
+        {
+            WINDOWPLACEMENT placement = new() { length = (uint)sizeof(WINDOWPLACEMENT) };
+            GetWindowPlacement(Handle, &placement);
+            _windowedPlacement = placement;
+            _windowedStyle = GetWindowLongPtrW(Handle, GWL.GWL_STYLE);
+            MONITORINFO monitor = new() { cbSize = (uint)sizeof(MONITORINFO) };
+            GetMonitorInfoW(MonitorFromWindow(Handle, MONITOR.MONITOR_DEFAULTTONEAREST), &monitor);
+            MenuBar.DetachFrom(this);
+            SetWindowLongPtrW(Handle, GWL.GWL_STYLE, _windowedStyle & ~(nint)WS.WS_OVERLAPPEDWINDOW);
+            RECT area = monitor.rcMonitor;
+            SetWindowPos(Handle, HWND.HWND_TOP, area.left, area.top, area.right - area.left, area.bottom - area.top,
+                SWP.SWP_NOOWNERZORDER | SWP.SWP_FRAMECHANGED);
+        }
+        else
+        {
+            SetWindowLongPtrW(Handle, GWL.GWL_STYLE, _windowedStyle);
+            _menu.AttachTo(this);
+            WINDOWPLACEMENT placement = _windowedPlacement;
+            SetWindowPlacement(Handle, &placement);
+            SetWindowPos(Handle, HWND.NULL, 0, 0, 0, 0,
+                SWP.SWP_NOMOVE | SWP.SWP_NOSIZE | SWP.SWP_NOZORDER | SWP.SWP_NOOWNERZORDER | SWP.SWP_FRAMECHANGED);
+        }
+        _fullscreen = !_fullscreen;
+        _chrome.SetFullscreen(_fullscreen);
+        _player.IsFullscreen = _fullscreen;
+        WakeChrome();
+        PlaceBar();
+    }
+
     protected override void OnClosed()
     {
         KillTimer(Handle, ChromeTimer);
@@ -164,6 +203,12 @@ internal sealed unsafe class MainWindow : Window
         WakeChrome();
         if (Keys.Gesture(key->wParam) is not { } gesture)
             return false;
+        // Escape leaves full screen, as in every player.
+        if (gesture == "Escape" && _fullscreen)
+        {
+            ToggleFullscreen();
+            return true;
+        }
         IReadOnlyDictionary<PlayerCommandId, string> shortcuts =
             PlayerShortcutPolicy.Effective(_player.Registry, _settings.Current.ShortcutOverrides);
         return PlayerShortcutPolicy.TryDispatch(_player.Registry, shortcuts, gesture);

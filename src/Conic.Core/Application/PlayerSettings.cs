@@ -4,15 +4,13 @@ namespace Player.Application;
 
 public enum SettingApplyMode { Live, NextOpen, Restart }
 
-// Theme, Density and Accent are the Avalonia app's appearance. The native
-// apps follow the system and show none of them, but keep them in the
-// document, which both apps read from the same profile.
+// The native apps follow the system's appearance: the document no longer
+// holds the Avalonia app's Theme, Density and Accent. A document that has
+// them reads as is, and the next write leaves them out.
 public sealed record PlayerSettings(
     int Version,
     bool ResumePlayback,
     bool RememberVolume,
-    string Theme,
-    string Density,
     int ControlTimeoutSeconds,
     double DefaultSpeed,
     int SkipBackwardSeconds,
@@ -26,7 +24,6 @@ public sealed record PlayerSettings(
     bool? AudioPassthrough = null,
     IReadOnlyDictionary<string, string>? ShortcutOverrides = null,
     bool ReduceMotion = false,
-    string Accent = AccentPalette.DefaultHex,
     // Version 7 (phase 9b): Playback, Video, Performance and Network. Every
     // field below has a default, so an older document reads as is.
     // Playback › Startup: Continue where you left off is Never (ResumePlayback
@@ -211,10 +208,7 @@ public sealed record PlayerSettings(
 {
     public const int CurrentVersion = 8;
     public const double MinimumDefaultSpeed = .25, MaximumDefaultSpeed = 2;
-    public static IReadOnlyList<string> Themes { get; } = Array.AsReadOnly(new[] { "Dark", "Light", "System" });
-    // Dark is the default and the fallback for an unknown value; a stored
-    // "System" stays as it is.
-    public static PlayerSettings Default { get; } = new(CurrentVersion, true, true, "Dark", "Comfortable", 3, 1, 10, 10, true, true, 30, 30, "Default");
+    public static PlayerSettings Default { get; } = new(CurrentVersion, true, true, 3, 1, 10, 10, true, true, 30, 30, "Default");
 }
 
 public interface IPlayerSettingsStorage
@@ -266,14 +260,14 @@ public sealed class PlayerSettingsService
         Changed?.Invoke(this, next);
     }
 
-    public void ResetAppearance() => Update(current => current with { Theme = PlayerSettings.Default.Theme, Accent = PlayerSettings.Default.Accent, Density = PlayerSettings.Default.Density, ControlTimeoutSeconds = PlayerSettings.Default.ControlTimeoutSeconds, ReduceMotion = PlayerSettings.Default.ReduceMotion });
+    public void ResetAppearance() => Update(current => current with { ControlTimeoutSeconds = PlayerSettings.Default.ControlTimeoutSeconds, ReduceMotion = PlayerSettings.Default.ReduceMotion });
     public void ResetPlayback() => Update(current => current with { DefaultSpeed = PlayerSettings.Default.DefaultSpeed, SkipBackwardSeconds = PlayerSettings.Default.SkipBackwardSeconds, SkipForwardSeconds = PlayerSettings.Default.SkipForwardSeconds });
     public void ResetGeneral() => Update(current => current with { ResumePlayback = PlayerSettings.Default.ResumePlayback, RememberVolume = PlayerSettings.Default.RememberVolume, RememberRecentMedia = PlayerSettings.Default.RememberRecentMedia, RememberResumeHistory = PlayerSettings.Default.RememberResumeHistory, ResumeMinimumElapsedSeconds = PlayerSettings.Default.ResumeMinimumElapsedSeconds, ResumeMaximumRemainingSeconds = PlayerSettings.Default.ResumeMaximumRemainingSeconds });
     public void ResetAll() => Update(_ => PlayerSettings.Default);
 
     public static SettingApplyMode ApplyMode(string key) => key switch
     {
-        nameof(PlayerSettings.Theme) or nameof(PlayerSettings.Accent) or nameof(PlayerSettings.Density) or nameof(PlayerSettings.ControlTimeoutSeconds) or nameof(PlayerSettings.ReduceMotion)
+        nameof(PlayerSettings.ControlTimeoutSeconds) or nameof(PlayerSettings.ReduceMotion)
             or nameof(PlayerSettings.SkipBackwardSeconds) or nameof(PlayerSettings.SkipForwardSeconds) => SettingApplyMode.Live,
         nameof(PlayerSettings.RememberRecentMedia) or nameof(PlayerSettings.RememberResumeHistory) => SettingApplyMode.Live,
         // The app applies these itself, at once: the queue modes go to the
@@ -301,7 +295,7 @@ public sealed class PlayerSettingsService
 
     private static PlayerSettings Migrate(JsonElement root, int version) => version switch
     {
-        // Version 6 added Accent, version 7 the Playback, Video, Performance
+        // Version 6 added Accent (since dropped), version 7 the Playback, Video, Performance
         // and Network fields, version 8 the Subtitles, Controls, Interface
         // and Library ones. Every added field has a default, so a version 5,
         // 6 or 7 document reads as is: the values it holds stay and the
@@ -311,8 +305,6 @@ public sealed class PlayerSettingsService
         {
             ResumePlayback = Read(root, nameof(PlayerSettings.ResumePlayback), PlayerSettings.Default.ResumePlayback),
             RememberVolume = Read(root, nameof(PlayerSettings.RememberVolume), PlayerSettings.Default.RememberVolume),
-            Theme = Read(root, nameof(PlayerSettings.Theme), PlayerSettings.Default.Theme),
-            Density = Read(root, nameof(PlayerSettings.Density), PlayerSettings.Default.Density),
             DefaultSpeed = Read(root, nameof(PlayerSettings.DefaultSpeed), PlayerSettings.Default.DefaultSpeed),
             SkipBackwardSeconds = Read(root, nameof(PlayerSettings.SkipBackwardSeconds), PlayerSettings.Default.SkipBackwardSeconds),
             SkipForwardSeconds = Read(root, nameof(PlayerSettings.SkipForwardSeconds), PlayerSettings.Default.SkipForwardSeconds),
@@ -348,9 +340,6 @@ public sealed class PlayerSettingsService
     private static PlayerSettings Normalize(PlayerSettings value) => InterfaceOptions.Normalize(SubtitleEngineOptions.Normalize(AudioEngineOptions.Normalize(VideoEngineOptions.Normalize(PlayerEngineOptions.Normalize(value))))) with
     {
         Version = PlayerSettings.CurrentVersion,
-        Theme = PlayerSettings.Themes.Contains(value.Theme) ? value.Theme : PlayerSettings.Default.Theme,
-        Accent = AccentPalette.Find(value.Accent) ?? PlayerSettings.Default.Accent,
-        Density = value.Density is "Compact" or "Comfortable" ? value.Density : PlayerSettings.Default.Density,
         ControlTimeoutSeconds = Math.Clamp(value.ControlTimeoutSeconds, 1, 15),
         DefaultSpeed = NormalizeSpeed(value.DefaultSpeed),
         SkipBackwardSeconds = Math.Clamp(value.SkipBackwardSeconds, 1, 120),

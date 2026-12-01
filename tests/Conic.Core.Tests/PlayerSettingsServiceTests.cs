@@ -23,9 +23,9 @@ public sealed class PlayerSettingsServiceTests
     {
         MemoryStorage storage = new();
         PlayerSettingsService first = new(storage);
-        first.Update(s => s with { Theme = "Dark", SkipForwardSeconds = 33 });
+        first.Update(s => s with { SkipForwardSeconds = 33 });
         PlayerSettingsService reloaded = new(storage); reloaded.Load();
-        Assert.Equal("Dark", reloaded.Current.Theme); Assert.Equal(33, reloaded.Current.SkipForwardSeconds);
+        Assert.Equal(33, reloaded.Current.SkipForwardSeconds);
     }
     [Fact]
     public void InvalidDocumentIsPreservedAndDefaultsAreRestored()
@@ -40,7 +40,7 @@ public sealed class PlayerSettingsServiceTests
         MemoryStorage storage = new() { Content = "{\"version\":1,\"resumePlayback\":false,\"rememberVolume\":true,\"theme\":\"Dark\",\"density\":\"Compact\",\"defaultSpeed\":1.5,\"skipBackwardSeconds\":8,\"skipForwardSeconds\":12}" };
         PlayerSettingsService service = new(storage); service.Load();
         Assert.Equal(PlayerSettings.CurrentVersion, service.Current.Version);
-        Assert.Equal("Dark", service.Current.Theme); Assert.Equal("Compact", service.Current.Density); Assert.Equal(3, service.Current.ControlTimeoutSeconds); Assert.Equal(12, service.Current.SkipForwardSeconds);
+        Assert.False(service.Current.ResumePlayback); Assert.Equal(3, service.Current.ControlTimeoutSeconds); Assert.Equal(12, service.Current.SkipForwardSeconds);
         Assert.Contains($"\"Version\": {PlayerSettings.CurrentVersion}", storage.Content);
         Assert.Equal(SettingApplyMode.Live, PlayerSettingsService.ApplyMode(nameof(PlayerSettings.SkipForwardSeconds)));
         Assert.Equal(SettingApplyMode.NextOpen, PlayerSettingsService.ApplyMode(nameof(PlayerSettings.DefaultSpeed)));
@@ -49,19 +49,19 @@ public sealed class PlayerSettingsServiceTests
     public void AtomicWriteFailureDoesNotChangeCurrentSettings()
     {
         MemoryStorage storage = new() { ThrowOnWrite = true }; PlayerSettingsService service = new(storage);
-        Assert.Throws<IOException>(() => service.Update(s => s with { Theme = "Light" }));
-        Assert.Equal("Dark", service.Current.Theme);
+        Assert.Throws<IOException>(() => service.Update(s => s with { SkipForwardSeconds = 40 }));
+        Assert.Equal(PlayerSettings.Default.SkipForwardSeconds, service.Current.SkipForwardSeconds);
     }
     [Fact]
     public void PageAndGlobalResetsHaveDistinctScopes()
     {
         MemoryStorage storage = new(); PlayerSettingsService service = new(storage);
-        service.Update(s => s with { Theme = "Light", SkipForwardSeconds = 42, ResumePlayback = false }); service.ResetAppearance();
-        Assert.Equal("Dark", service.Current.Theme); Assert.Equal(42, service.Current.SkipForwardSeconds); Assert.False(service.Current.ResumePlayback);
+        service.Update(s => s with { ControlTimeoutSeconds = 9, SkipForwardSeconds = 42, ResumePlayback = false }); service.ResetAppearance();
+        Assert.Equal(PlayerSettings.Default.ControlTimeoutSeconds, service.Current.ControlTimeoutSeconds); Assert.Equal(42, service.Current.SkipForwardSeconds); Assert.False(service.Current.ResumePlayback);
         service.ResetAll(); Assert.Equal(PlayerSettings.Default, service.Current);
     }
     [Fact]
-    public void Version5DocumentMigratesToVersion8WithTheDefaultAccent()
+    public void Version5DocumentMigratesToVersion8()
     {
         MemoryStorage storage = new() { Content = "{\"Version\":5,\"Theme\":\"Dark\",\"Density\":\"Compact\",\"SkipForwardSeconds\":25,\"ReduceMotion\":true}" };
         PlayerSettingsService service = new(storage);
@@ -70,106 +70,32 @@ public sealed class PlayerSettingsServiceTests
 
         Assert.Equal(8, PlayerSettings.CurrentVersion);
         Assert.Equal(PlayerSettings.CurrentVersion, service.Current.Version);
-        Assert.Equal("Dark", service.Current.Theme);
-        Assert.Equal("Compact", service.Current.Density);
         Assert.Equal(25, service.Current.SkipForwardSeconds);
         Assert.True(service.Current.ReduceMotion);
         // Reduce motion kept the controls up before version 8.
         Assert.False(service.Current.AutoHideControls);
-        Assert.Equal(AccentPalette.DefaultHex, service.Current.Accent);
         Assert.Equal(PlayerSettings.Default.HardwareDecoding, service.Current.HardwareDecoding);
         Assert.Equal(PlayerSettings.Default.Buffering, service.Current.Buffering);
         Assert.Contains("\"Version\": 8", storage.Content);
-        Assert.Contains($"\"Accent\": \"{AccentPalette.DefaultHex}\"", storage.Content);
         Assert.Null(service.LoadDiagnostic);
     }
 
     [Fact]
-    public void OlderVersionsGetTheDefaultAccent()
+    public void TheAvaloniaAppsAppearanceIsReadPastAndLeftOutOfTheNextWrite()
     {
-        MemoryStorage storage = new() { Content = "{\"version\":3,\"theme\":\"Dark\",\"accent\":\"#1B5DD3\"}" };
+        MemoryStorage storage = new() { Content = "{\"Version\":8,\"Theme\":\"Light\",\"Density\":\"Compact\",\"Accent\":\"#1B5DD3\",\"SkipForwardSeconds\":20}" };
         PlayerSettingsService service = new(storage);
 
         service.Load();
+        service.Update(s => s with { SkipBackwardSeconds = 7 });
 
-        // Accent did not exist before version 6, so an older document cannot set it.
-        Assert.Equal(AccentPalette.DefaultHex, service.Current.Accent);
-        Assert.Equal("Dark", service.Current.Theme);
+        Assert.Null(service.LoadDiagnostic);
+        Assert.Equal((20, 7), (service.Current.SkipForwardSeconds, service.Current.SkipBackwardSeconds));
+        Assert.DoesNotContain("Theme", storage.Content);
+        Assert.DoesNotContain("Density", storage.Content);
+        Assert.DoesNotContain("Accent", storage.Content);
     }
 
-    [Fact]
-    public void LightThemeAndPaletteAccentsPersistInTheirCanonicalSpelling()
-    {
-        MemoryStorage storage = new();
-        new PlayerSettingsService(storage).Update(s => s with { Theme = "Light", Accent = " #1b5dd3 " });
-        PlayerSettingsService reloaded = new(storage);
-
-        reloaded.Load();
-
-        Assert.Equal("Light", reloaded.Current.Theme);
-        Assert.Equal("#1B5DD3", reloaded.Current.Accent);
-    }
-
-    [Theory]
-    [InlineData("\"Theme\":\"Sepia\",\"Accent\":\"#123456\"")]
-    [InlineData("\"Theme\":\"light\",\"Accent\":\"orange\"")]
-    [InlineData("\"Theme\":null,\"Accent\":null")]
-    [InlineData("\"Accent\":\"\"")]
-    public void InvalidThemeAndAccentFallBackToDefaults(string values)
-    {
-        MemoryStorage storage = new() { Content = $"{{\"Version\":6,\"SkipForwardSeconds\":20,{values}}}" };
-        PlayerSettingsService service = new(storage);
-
-        service.Load();
-
-        Assert.Equal(PlayerSettings.Default.Theme, service.Current.Theme);
-        Assert.Equal(AccentPalette.DefaultHex, service.Current.Accent);
-        Assert.Equal(20, service.Current.SkipForwardSeconds);
-    }
-
-    [Theory]
-    [InlineData(null, "Dark")]
-    [InlineData("{\"Version\":6,\"Theme\":\"System\"}", "System")]
-    [InlineData("{\"Version\":6,\"Theme\":\"Light\"}", "Light")]
-    [InlineData("{\"Version\":6,\"Theme\":\"Sepia\"}", "Dark")]
-    [InlineData("{\"Version\":4,\"Density\":\"Compact\"}", "Dark")]
-    public void DarkIsTheDefaultThemeAndStoredChoicesAreKept(string? document, string expected)
-    {
-        MemoryStorage storage = new() { Content = document };
-        PlayerSettingsService service = new(storage);
-
-        service.Load();
-
-        Assert.Equal("Dark", PlayerSettings.Default.Theme);
-        // A stored "System" is a choice, not an old default: it is not migrated.
-        Assert.Equal(expected, service.Current.Theme);
-    }
-
-    [Fact]
-    public void ThemeOptionsAndPaletteMatchTheDesign()
-    {
-        Assert.Equal(["Dark", "Light", "System"], PlayerSettings.Themes);
-        Assert.Equal(9, AccentPalette.Colors.Count);
-        Assert.Equal(AccentPalette.DefaultHex, AccentPalette.Colors[0].Hex);
-        Assert.Equal(AccentPalette.DefaultHex, PlayerSettings.Default.Accent);
-        Assert.All(AccentPalette.Colors, color => Assert.Matches("^#[0-9A-F]{6}$", color.Hex));
-        Assert.Equal(AccentPalette.Colors.Count, AccentPalette.Colors.Select(color => color.Name).Distinct().Count());
-    }
-
-    [Fact]
-    public void ThemeAndAccentApplyLiveAndResetWithTheAppearance()
-    {
-        Assert.Equal(SettingApplyMode.Live, PlayerSettingsService.ApplyMode(nameof(PlayerSettings.Theme)));
-        Assert.Equal(SettingApplyMode.Live, PlayerSettingsService.ApplyMode(nameof(PlayerSettings.Accent)));
-        PlayerSettingsService service = new(new MemoryStorage());
-        service.Update(s => s with { Theme = "Light", Accent = "#8E43FD", SkipForwardSeconds = 42 });
-
-        service.ResetAppearance();
-
-        Assert.Equal(PlayerSettings.Default.Theme, service.Current.Theme);
-        Assert.Equal(AccentPalette.DefaultHex, service.Current.Accent);
-        Assert.Equal(42, service.Current.SkipForwardSeconds);
-    }
 
     [Theory]
     [InlineData("0.5", .5)]
@@ -210,18 +136,18 @@ public sealed class PlayerSettingsServiceTests
         PlayerSettings current = service.Current;
         Assert.Null(service.LoadDiagnostic);
         Assert.Equal(8, current.Version);
-        Assert.Equal((false, false, "Light", "Compact", 7, 1.5, 5, 30), (current.ResumePlayback, current.RememberVolume, current.Theme, current.Density, current.ControlTimeoutSeconds, current.DefaultSpeed, current.SkipBackwardSeconds, current.SkipForwardSeconds));
-        Assert.Equal((false, false, 60, 90, "directsound", (double?)2.5, (bool?)true, true, "#1B5DD3"), (current.RememberRecentMedia, current.RememberResumeHistory, current.ResumeMinimumElapsedSeconds, current.ResumeMaximumRemainingSeconds, current.AudioOutputModule, current.NormalizationMaximumLevel, current.AudioPassthrough, current.ReduceMotion, current.Accent));
+        Assert.Equal((false, false, 7, 1.5, 5, 30), (current.ResumePlayback, current.RememberVolume, current.ControlTimeoutSeconds, current.DefaultSpeed, current.SkipBackwardSeconds, current.SkipForwardSeconds));
+        Assert.Equal((false, false, 60, 90, "directsound", (double?)2.5, (bool?)true, true), (current.RememberRecentMedia, current.RememberResumeHistory, current.ResumeMinimumElapsedSeconds, current.ResumeMaximumRemainingSeconds, current.AudioOutputModule, current.NormalizationMaximumLevel, current.AudioPassthrough, current.ReduceMotion));
         Assert.Equal("K", current.ShortcutOverrides!["TogglePause"]);
         // Every version 7 and 8 field takes its default, but Reduce motion
         // (on here) turns Auto-hide the controls off.
         PlayerSettings defaults = PlayerSettings.Default;
         Assert.Equal(defaults with
         {
-            ResumePlayback = false, RememberVolume = false, Theme = "Light", Density = "Compact", ControlTimeoutSeconds = 7, DefaultSpeed = 1.5,
+            ResumePlayback = false, RememberVolume = false, ControlTimeoutSeconds = 7, DefaultSpeed = 1.5,
             SkipBackwardSeconds = 5, SkipForwardSeconds = 30, RememberRecentMedia = false, RememberResumeHistory = false,
             ResumeMinimumElapsedSeconds = 60, ResumeMaximumRemainingSeconds = 90, AudioOutputModule = "directsound", NormalizationMaximumLevel = 2.5,
-            AudioPassthrough = true, ShortcutOverrides = current.ShortcutOverrides, ReduceMotion = true, Accent = "#1B5DD3", AutoHideControls = false,
+            AudioPassthrough = true, ShortcutOverrides = current.ShortcutOverrides, ReduceMotion = true, AutoHideControls = false,
         }, current);
         // The stored audio options are the next core's (phase 9c moved them from the engine's constructor).
         Assert.Equal(["--aout=directsound", "--spdif", "--audio-filter=normvol", "--norm-max-level=2.5"], PlayerEngineOptions.Arguments(current, windows: true, macOS: false));

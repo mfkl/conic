@@ -188,7 +188,7 @@ public sealed class SettingsViewModelTests
         SettingsViewModel viewModel = Create(out PlayerSettingsService service);
         PlayerSettings changed = PlayerSettings.Default with
         {
-            Theme = "Light", Accent = "#1B5DD3", Density = "Compact", ReduceMotion = true, RememberRecentMedia = false,
+            ReduceMotion = true, RememberRecentMedia = false,
             SkipForwardSeconds = 30, ResumePlayback = false, DefaultSpeed = 2, RememberVolume = false, AudioOutputModule = "waveout",
         };
         void Reset(string page)
@@ -199,9 +199,9 @@ public sealed class SettingsViewModelTests
             viewModel.ResetPageCommand.Execute(null);
         }
 
-        // The Avalonia app's appearance, kept in the same file, is never reset by a page.
+        // Interface resets only its own rows.
         Reset("Interface");
-        Assert.Equal((false, "Light", "#1B5DD3", "Compact"), (service.Current.ReduceMotion, service.Current.Theme, service.Current.Accent, service.Current.Density));
+        Assert.Equal((false, false), (service.Current.ReduceMotion, service.Current.RememberRecentMedia));
         Reset("Privacy");
         Assert.Equal((true, 30), (service.Current.RememberRecentMedia, service.Current.SkipForwardSeconds));
         Reset("Controls");
@@ -390,7 +390,7 @@ public sealed class SettingsViewModelTests
         PlayerSettings changed = PlayerSettings.Default with
         {
             AutoPlay = false, QueueRepeat = "All", Hue = 90, Deinterlace = "On", HardwareDecoding = "Off", DecodingThreads = 4,
-            Buffering = "High", HttpProxy = "proxy:1", VerifyCertificates = false, Theme = "Light",
+            Buffering = "High", HttpProxy = "proxy:1", VerifyCertificates = false, SkipForwardSeconds = 30,
         };
         void Reset(string page)
         {
@@ -407,7 +407,7 @@ public sealed class SettingsViewModelTests
         Reset("Performance");
         Assert.Equal(("Automatic", 0, "High"), (service.Current.HardwareDecoding, service.Current.DecodingThreads, service.Current.Buffering));
         Reset("Network");
-        Assert.Equal(("Normal", "", true, "Light"), (service.Current.Buffering, service.Current.HttpProxy, service.Current.VerifyCertificates, service.Current.Theme));
+        Assert.Equal(("Normal", "", true, 30), (service.Current.Buffering, service.Current.HttpProxy, service.Current.VerifyCertificates, service.Current.SkipForwardSeconds));
     }
 
     [Fact]

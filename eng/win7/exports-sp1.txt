@@ -1,0 +1,23 @@
+# Exports Windows 7 SP1 has that the Windows SDK 7.1 libraries (Windows 7
+# RTM) do not list, one "dll<TAB>function" per line. Each has its source.
+#
+# Windows 7 SP1: the XState functions for AVX ("Minimum supported client:
+# Windows 7 with SP1" in their documentation).
+kernel32.dll	CopyContext
+kernel32.dll	GetEnabledXStateFeatures
+kernel32.dll	GetXStateFeaturesMask
+kernel32.dll	InitializeContext
+kernel32.dll	LocateXStateFeature
+kernel32.dll	SetXStateFeaturesMask
+# Windows 7 moved the IDN functions into kernel32 (normaliz.dll before);
+# the SDK 7.1 libraries still import them from normaliz.dll.
+kernel32.dll	IdnToAscii
+kernel32.dll	IdnToNameprepUnicode
+kernel32.dll	IdnToUnicode
+# x64 kernel32 forwards the structured exception handler to ntdll; mingw-w64
+# links it from kernel32, and ntdll.lib is not in the SDK.
+kernel32.dll	__C_specific_handler
+# KB2533623, which VLC 4 requires too: the safer DLL search functions.
+kernel32.dll	AddDllDirectory
+kernel32.dll	RemoveDllDirectory
+kernel32.dll	SetDefaultDllDirectories

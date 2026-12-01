@@ -119,6 +119,8 @@ public sealed class PlaybackTests(ITestOutputHelper output)
         throw new TimeoutException($"Not {what} within {Timeout.TotalSeconds} s; last state: {engine.State}");
     }
 
+    internal static string RequirePrerequisites() => Prerequisites();
+
     private static string Prerequisites()
     {
         Skip.IfNot(OperatingSystem.IsWindows(), "VLC 4 is pinned for Windows only so far.");

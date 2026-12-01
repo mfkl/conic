@@ -17,7 +17,7 @@ namespace Conic.Engine.Vlc4;
 /// caller (the UI thread) never waits on VLC, and VLC's listeners only mark
 /// the state as changed for that thread to read and publish.
 /// </summary>
-public sealed unsafe class Vlc4Engine : IMediaEngine, IPlayerTransport
+public sealed unsafe partial class Vlc4Engine : IMediaEngine, IPlayerTransport, IQueueTransport
 {
     private const string OpenFailed = "VLC could not play this media.";
     private static readonly TimeSpan IdlePublish = TimeSpan.FromMilliseconds(250);
@@ -90,13 +90,22 @@ public sealed unsafe class Vlc4Engine : IMediaEngine, IPlayerTransport
     public void Open(string source)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
+        OpenQueue([source]);
+    }
+
+    /// <summary>Replaces the queue with <paramref name="sources"/> and plays the first.</summary>
+    public void OpenQueue(IReadOnlyList<string> sources)
+    {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        long generation = _states.BeginOpen(source);
+        string[] queue = sources.Where(source => !string.IsNullOrWhiteSpace(source)).ToArray();
+        if (queue.Length == 0)
+            return;
+        long generation = _states.BeginOpen(queue[0]);
         string[] video = VideoWindow != 0 && OperatingSystem.IsWindows()
             ? [$"--drawable-hwnd={VideoWindow.ToString(System.Globalization.CultureInfo.InvariantCulture)}"]
             : [];
         string[] arguments = [.. _baseArguments, .. video, .. OpenArguments];
-        Post(() => OpenOnEngine(source, generation, arguments));
+        Post(() => OpenOnEngine(queue, generation, arguments));
     }
 
     public void TogglePause() => Post(() => WithPlaylist(core =>
@@ -189,13 +198,15 @@ public sealed unsafe class Vlc4Engine : IMediaEngine, IPlayerTransport
             if (_stopping)
                 break;
             // Listeners mark changes; while media plays its time moves anyway.
+            if (Interlocked.Exchange(ref _queueDirty, 0) != 0)
+                PublishQueue();
             if (Interlocked.Exchange(ref _dirty, 0) != 0 || _core is not null)
                 Publish();
         }
         CloseCore();
     }
 
-    private void OpenOnEngine(string source, long generation, IReadOnlyList<string> arguments)
+    private void OpenOnEngine(IReadOnlyList<string> sources, long generation, IReadOnlyList<string> arguments)
     {
         try
         {
@@ -205,16 +216,12 @@ public sealed unsafe class Vlc4Engine : IMediaEngine, IPlayerTransport
                 StartCore(arguments);
             }
             VlcCore core = _core!;
-            InputItem* item = NewItem(source);
-            if (item == null)
-                throw new InvalidOperationException($"VLC could not make a media of {source}.");
             core.Lock();
             try
             {
                 VlcPlaylist.Clear(core.Playlist);
-                int inserted = VLCCore.PlaylistInsert((nint)core.Playlist, 0, (nint)item);
-                if (inserted != 0)
-                    throw new InvalidOperationException($"VLC could not queue {source} (error {inserted}).");
+                _sources.Clear();
+                InsertLocked(core, sources, 0);
                 _generation = generation;
                 _started = false;
                 _error = PlayerError.None;
@@ -224,9 +231,9 @@ public sealed unsafe class Vlc4Engine : IMediaEngine, IPlayerTransport
             finally
             {
                 core.Unlock();
-                InputItem.Release(item);
             }
             MarkDirty();
+            MarkQueueDirty();
         }
         catch (Exception exception)
         {
@@ -250,14 +257,19 @@ public sealed unsafe class Vlc4Engine : IMediaEngine, IPlayerTransport
             _aoutCallbacks = (PlayerAoutCbs*)NativeMemory.AllocZeroed((nuint)PlayerAoutCbs.SizeOf);
             _aoutCallbacks->OnVolumeChanged = &OnVolumeChanged;
             _aoutCallbacks->OnMuteChanged = &OnMuteChanged;
+            _playlistCallbacks = NewPlaylistCallbacks();
 
             void* data = (void*)GCHandle.ToIntPtr(_self);
             core.Lock();
-            try { _playerListener = VlcPlayer.AddListener(core.Player, _playerCallbacks, data); }
+            try
+            {
+                _playerListener = VlcPlayer.AddListener(core.Player, _playerCallbacks, data);
+                _playlistListener = VlcPlaylist.AddListener(core.Playlist, _playlistCallbacks, data, 0);
+            }
             finally { core.Unlock(); }
             // The audio output's functions need no player lock.
             _aoutListener = VlcPlayerAout.AddListener(core.Player, _aoutCallbacks, data);
-            if (_playerListener == null || _aoutListener == null)
+            if (_playerListener == null || _aoutListener == null || _playlistListener == null)
                 throw new InvalidOperationException("VLC could not register Conic's player listeners.");
             _core = core;
         }
@@ -291,6 +303,13 @@ public sealed unsafe class Vlc4Engine : IMediaEngine, IPlayerTransport
             finally { core.Unlock(); }
             _playerListener = null;
         }
+        if (_playlistListener != null)
+        {
+            core.Lock();
+            try { VlcPlaylist.RemoveListener(core.Playlist, _playlistListener); }
+            finally { core.Unlock(); }
+            _playlistListener = null;
+        }
         if (_aoutListener != null)
         {
             VlcPlayerAout.RemoveListener(core.Player, _aoutListener);
@@ -298,8 +317,10 @@ public sealed unsafe class Vlc4Engine : IMediaEngine, IPlayerTransport
         }
         NativeMemory.Free(_playerCallbacks);
         NativeMemory.Free(_aoutCallbacks);
+        NativeMemory.Free(_playlistCallbacks);
         _playerCallbacks = null;
         _aoutCallbacks = null;
+        _playlistCallbacks = null;
     }
 
     private void WithPlaylist(Action<VlcCore> action)
@@ -322,6 +343,7 @@ public sealed unsafe class Vlc4Engine : IMediaEngine, IPlayerTransport
         double position;
         int capabilities;
         float rate;
+        ulong currentId;
         core.Lock();
         try
         {
@@ -332,6 +354,10 @@ public sealed unsafe class Vlc4Engine : IMediaEngine, IPlayerTransport
             position = VlcPlayer.GetPosition(core.Player);
             capabilities = VlcPlayer.GetCapabilities(core.Player);
             rate = VlcPlayer.GetRate(core.Player);
+            nint playing = VlcPlaylist.GetCurrentIndex(core.Playlist);
+            currentId = playing >= 0 && (nuint)playing < VlcPlaylist.Count(core.Playlist)
+                ? VlcPlaylistItem.GetId(VlcPlaylist.Get(core.Playlist, (nuint)playing))
+                : 0;
         }
         finally { core.Unlock(); }
         float volume = VlcPlayerAout.GetVolume(core.Player);
@@ -352,7 +378,10 @@ public sealed unsafe class Vlc4Engine : IMediaEngine, IPlayerTransport
             status is PlaybackStatus.Playing or PlaybackStatus.Paused && (capabilities & VlcPlayer.PlayerCapSeek) != 0,
             status == PlaybackStatus.Faulted ? OpenFailed : null,
             muted >= 0 ? muted == 1 : current.IsMuted,
-            rate > 0 ? rate : current.PlaybackRate);
+            rate > 0 ? rate : current.PlaybackRate,
+            // The queue moves on within an open: the item VLC plays now.
+            title: _items.TryGetValue(currentId, out QueueEntry entry) ? entry.Title : null,
+            source: _items.TryGetValue(currentId, out entry) ? entry.Source : null);
     }
 
     internal static PlaybackStatus MapStatus(PlayerState state, PlayerError error, bool started) =>

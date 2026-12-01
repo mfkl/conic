@@ -49,8 +49,14 @@ internal static unsafe class Program
             toggleFullscreen: () => window?.ToggleFullscreen(),
             settings: settings,
             history: history,
+            diagnostic: text => Console.Error.WriteLine(text),
             volumeMemory: new FileVolumeMemory(PlayerProfile.FilePath("volume.json")));
         engine.StateChanged += (_, state) => ui.Post(() => player.ApplyEngineState(state));
+        player.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(PlayerPresentationViewModel.OpenError) && player.OpenError.Length > 0)
+                Console.Error.WriteLine($"[open] {player.OpenError}");
+        };
 
         window = new MainWindow(player, settings, ui);
         engine.VideoWindow = window.VideoHandle;

@@ -105,6 +105,12 @@ public abstract unsafe partial class Window
 
     internal void Remove(Control control) => _controls.Remove(control.Handle);
 
+    /// <summary>Lays the controls out again (after a panel shows or hides).</summary>
+    protected void Relayout()
+    {
+        if (_shown) Layout();
+    }
+
     private void Layout()
     {
         RECT client;

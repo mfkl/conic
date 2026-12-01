@@ -27,6 +27,14 @@ internal sealed unsafe class MainWindow : Window
     private readonly ListView _recent;
     private readonly VideoView _video;
     private readonly ControlBar _bar;
+    // The queue panel, docked beside the video.
+    private readonly Label _queueTitle;
+    private readonly ListView _queueList;
+    private readonly Button _repeat;
+    private readonly Button _shuffle;
+    private readonly Button _clearQueue;
+    private IReadOnlyList<QueueItem> _queueItems = [];
+    private bool _queueShown;
     // The bar overlays the video in a window too, so it may hide there.
     private readonly ChromeVisibilityController _chrome = new(overlaysInWindow: true);
     private IReadOnlyList<RecentMediaEntry> _recentItems = [];
@@ -62,12 +70,39 @@ internal sealed unsafe class MainWindow : Window
         };
         _bar = new ControlBar(this, _player);
 
+        _queueTitle = new Label(this, "Queue");
+        _queueList = new ListView(this);
+        _queueList.AddColumn("#", 36);
+        _queueList.AddColumn("Title", 264);
+        _queueList.CellText = QueueCell;
+        _queueList.ItemActivated += index =>
+        {
+            if (index >= 0 && index < _queueItems.Count)
+                _player.SelectQueueItemCommand.Execute(_queueItems[index].Token);
+        };
+        _queueList.KeyDown += key =>
+        {
+            int index = _queueList.SelectedIndex;
+            if (key == VK.VK_DELETE && index >= 0 && index < _queueItems.Count)
+                _player.RemoveQueueItemCommand.Execute(_queueItems[index].Token);
+        };
+        _repeat = new Button(this, _player.RepeatLabel);
+        _shuffle = new Button(this, _player.ShuffleLabel);
+        _clearQueue = new Button(this, "Clear");
+        _repeat.Click += () => _player.CycleRepeatCommand.Execute(null);
+        _shuffle.Click += () => _player.ToggleShuffleCommand.Execute(null);
+        _clearQueue.Click += () => _player.ClearQueueCommand.Execute(null);
+        foreach (Control control in QueuePanel)
+            control.IsVisible = false;
+
         _player.PropertyChanged += OnPlayerChanged;
         _player.AboutRequested += (_, _) => ShowAbout();
         ui.PreTranslate = OnKey;
         SetTimer(Handle, ChromeTimer, ChromeTimerMilliseconds, null);
         Refresh();
     }
+
+    private Control[] QueuePanel => [_queueTitle, _queueList, _repeat, _shuffle, _clearQueue];
 
     protected override LRESULT? OnMessage(uint message, WPARAM wParam, LPARAM lParam)
     {
@@ -96,7 +131,21 @@ internal sealed unsafe class MainWindow : Window
     protected override void OnLayout(int width, int height)
     {
         int margin = Scale(12);
-        // The video fills the window; the recent list keeps a margin.
+        // The queue docks on the right; the video fills the rest.
+        int panel = _queueShown ? Math.Min(Scale(320), width / 2) : 0;
+        if (panel > 0)
+        {
+            int left = width - panel + margin, inner = panel - 2 * margin, row = Scale(30), gap = Scale(8);
+            _queueTitle.SetBounds(left, margin, inner, row);
+            int buttons = height - margin - row;
+            int third = (inner - 2 * gap) / 3;
+            _repeat.SetBounds(left, buttons, third, row);
+            _shuffle.SetBounds(left + third + gap, buttons, third, row);
+            _clearQueue.SetBounds(left + 2 * (third + gap), buttons, inner - 2 * (third + gap), row);
+            _queueList.SetBounds(left, margin + row + gap, inner, buttons - gap - (margin + row + gap));
+            _queueList.FitColumns();
+        }
+        width -= panel;
         _video.SetBounds(0, 0, width, height);
         _recent.SetBounds(margin, margin, width - 2 * margin, height - 2 * margin);
         _recent.FitColumns();
@@ -233,6 +282,7 @@ internal sealed unsafe class MainWindow : Window
             _recentItems = _player.RecentItems;
             _recent.ItemCount = _recentItems.Count;
         }
+        RefreshQueue();
         ShowBarIfWanted();
         _bar.Invalidate();
     }
@@ -293,6 +343,44 @@ internal sealed unsafe class MainWindow : Window
             _bar.SetBounds(video.left + (video.right - video.left - width) / 2, video.bottom - margin - height, width, height);
         }
         ShowBarIfWanted();
+    }
+
+    private void RefreshQueue()
+    {
+        bool shown = _player.IsQueuePanelOpen;
+        if (shown != _queueShown)
+        {
+            _queueShown = shown;
+            foreach (Control control in QueuePanel)
+                control.IsVisible = shown;
+            Relayout();
+        }
+        if (!shown)
+            return;
+        SetText(_queueTitle, $"Queue · {_player.QueueSummaryText}");
+        SetText(_repeat, _player.RepeatLabel);
+        SetText(_shuffle, _player.ShuffleLabel);
+        _clearQueue.IsEnabled = _player.HasQueueItems;
+        if (!ReferenceEquals(_queueItems, _player.VisibleQueueItems))
+        {
+            _queueItems = _player.VisibleQueueItems;
+            _queueList.ItemCount = _queueItems.Count;
+        }
+    }
+
+    private static void SetText(Control control, string text)
+    {
+        if (control.Text != text) control.Text = text;
+    }
+
+    private string QueueCell(int row, int column)
+    {
+        if (row < 0 || row >= _queueItems.Count) return string.Empty;
+        QueueItem item = _queueItems[row];
+        return column == 0
+            // The item that plays shows a play triangle instead of its number.
+            ? (item.IsCurrent ? "▶" : (item.Index + 1).ToString(CultureInfo.CurrentCulture))
+            : item.Name;
     }
 
     private string RecentCell(int row, int column)

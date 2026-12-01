@@ -186,6 +186,12 @@ public sealed unsafe class ListView : Control
 
     public event Action<int>? ItemActivated;
 
+    /// <summary>A key pressed in the list (its virtual-key code).</summary>
+    public event Action<int>? KeyDown;
+
+    /// <summary>The selected row, or -1.</summary>
+    public int SelectedIndex => (int)SendMessageW(Handle, LVM.LVM_GETNEXTITEM, unchecked((nuint)(-1)), LVNI.LVNI_SELECTED);
+
     public int ItemCount
     {
         set
@@ -247,6 +253,9 @@ public sealed unsafe class ListView : Control
                 return 0;
             case LVN.LVN_ITEMACTIVATE:
                 ItemActivated?.Invoke(((NMITEMACTIVATE*)header)->iItem);
+                return 0;
+            case LVN.LVN_KEYDOWN:
+                KeyDown?.Invoke(((NMLVKEYDOWN*)header)->wVKey);
                 return 0;
         }
         return 0;

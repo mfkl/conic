@@ -3,6 +3,8 @@
     <Project Path="src/Conic.Core/Conic.Core.csproj" />
     <Project Path="src/Conic.Engine.Vlc4/Conic.Engine.Vlc4.csproj" />
     <Project Path="src/Conic.Control/Conic.Control.csproj" />
+    <Project Path="src/Conic.Win32/Conic.Win32.csproj" />
+    <Project Path="src/Conic.Windows/Conic.Windows.csproj" />
   </Folder>
   <Folder Name="/external/">
     <Project Path="external/vlclr/src/VLCLR/VLCLR.csproj" />

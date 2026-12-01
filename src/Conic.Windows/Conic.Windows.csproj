@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Conic for Windows: Win32 and the common controls (Conic.Win32) over the
+    shared core and the VLC 4 engine. Native AOT; Windows 7 SP1 and later.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <SupportedOSPlatformVersion>6.1</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <WarningsAsErrors>$(WarningsAsErrors);CA1416</WarningsAsErrors>
+    <AssemblyName>Conic</AssemblyName>
+    <RootNamespace>Conic.Windows</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\conic.ico</ApplicationIcon>
+    <Product>Conic</Product>
+    <Copyright>GPL-2.0-or-later. VLC is a trademark of VideoLAN.</Copyright>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <StripSymbols>true</StripSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Conic.Core\Conic.Core.csproj" />
+    <ProjectReference Include="..\Conic.Engine.Vlc4\Conic.Engine.Vlc4.csproj" />
+    <ProjectReference Include="..\Conic.Win32\Conic.Win32.csproj" />
+  </ItemGroup>
+
+</Project>

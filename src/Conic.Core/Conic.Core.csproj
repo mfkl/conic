@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Conic.Windows" />
+    <InternalsVisibleTo Include="Conic" />
     <InternalsVisibleTo Include="Conic.Core.Tests" />
   </ItemGroup>
 

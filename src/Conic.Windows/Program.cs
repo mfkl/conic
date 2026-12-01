@@ -1,0 +1,75 @@
+using Conic.Engine.Vlc4;
+using Conic.Services;
+using Conic.ViewModels;
+using Conic.Win32;
+using Player.Application;
+using TerraFX.Interop.Windows;
+using static TerraFX.Interop.Windows.Windows;
+
+namespace Conic.Windows;
+
+internal static unsafe class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        CoInitializeEx(null, (uint)COINIT.COINIT_APARTMENTTHREADED);
+        INITCOMMONCONTROLSEX controls = new()
+        {
+            dwSize = (uint)sizeof(INITCOMMONCONTROLSEX),
+            dwICC = ICC.ICC_STANDARD_CLASSES | ICC.ICC_BAR_CLASSES | ICC.ICC_LISTVIEW_CLASSES | ICC.ICC_WIN95_CLASSES,
+        };
+        InitCommonControlsEx(&controls);
+        DarkMode.InitializeApp();
+        UiThread ui = UiThread.Install();
+
+        if (FindVlc() is not { } vlc)
+        {
+            Fail("Conic could not find VLC 4: it looks for a vlc folder beside Conic.exe.");
+            return 2;
+        }
+        Vlc4Runtime.Initialize(vlc);
+
+        PlayerSettingsService settings = new(new FilePlayerSettingsStorage());
+        settings.Load();
+        MediaHistoryService history = new(new FileMediaHistoryStorage());
+        history.Load();
+
+        // VLC preparses in vlc-preparser.exe, which it runs from beside the
+        // main executable; without it, it preparses nothing.
+        bool preparser = File.Exists(Path.Combine(AppContext.BaseDirectory, "vlc-preparser.exe"));
+        string[] arguments = ["--no-video", "--no-video-title-show", .. preparser ? Array.Empty<string>() : ["--no-auto-preparse"]];
+        using Vlc4Engine engine = new(arguments);
+
+        MainWindow? window = null;
+        PlayerPresentationViewModel player = new(
+            engine,
+            new FileDialogs(() => window?.Handle ?? HWND.NULL),
+            openTestMedia: () => { },
+            settings: settings,
+            history: history,
+            volumeMemory: new FileVolumeMemory(PlayerProfile.FilePath("volume.json")));
+        engine.StateChanged += (_, state) => ui.Post(() => player.ApplyEngineState(state));
+
+        window = new MainWindow(player, settings, ui);
+        window.Show();
+        if (args.Length > 0)
+            player.OpenCommandLine(args);
+        return ui.Run();
+    }
+
+    /// <summary>The vlc folder beside Conic.exe, else a development checkout's runtime.</summary>
+    private static string? FindVlc()
+    {
+        string beside = Path.Combine(AppContext.BaseDirectory, "vlc");
+        if (File.Exists(Path.Combine(beside, "libvlccore.dll")))
+            return beside;
+        return Vlc4Runtime.FindDevelopmentRuntime();
+    }
+
+    private static void Fail(string text)
+    {
+        fixed (char* message = text, caption = "Conic")
+            MessageBoxW(HWND.NULL, message, caption, MB.MB_OK | MB.MB_ICONERROR);
+    }
+}

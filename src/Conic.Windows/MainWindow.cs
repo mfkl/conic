@@ -24,7 +24,13 @@ internal sealed unsafe class MainWindow : Window
     private readonly PlayerSettingsService _settings;
     private readonly MenuBar _menu;
     private readonly Dictionary<int, PlayerMenuItem> _menuItems = [];
-    private readonly ListView _recent;
+    // Home: Continue watching, Recent and Favorites as groups of thumbnails.
+    private readonly IconList _home;
+    private readonly ShellThumbnails _thumbnails = new();
+    private List<HomeMediaItem> _homeItems = [];
+    private int _homeVersion;
+    private bool _homeDirty = true;
+    private bool _miniPlayer;
     private readonly VideoView _video;
     private readonly ControlBar _bar;
     // The queue panel, docked beside the video.
@@ -37,7 +43,6 @@ internal sealed unsafe class MainWindow : Window
     private bool _queueShown;
     // The bar overlays the video in a window too, so it may hide there.
     private readonly ChromeVisibilityController _chrome = new(overlaysInWindow: true);
-    private IReadOnlyList<RecentMediaEntry> _recentItems = [];
     private POINT _lastCursor;
     private long _lastActivity = Environment.TickCount64;
     private bool _menuOpen;
@@ -58,16 +63,16 @@ internal sealed unsafe class MainWindow : Window
         _menu.AttachTo(this);
 
         _video = new VideoView(this) { IsVisible = false };
-        _recent = new ListView(this);
-        _recent.AddColumn("Recent media", 320);
-        _recent.AddColumn("Location", 380);
-        _recent.AddColumn("Opened", 150);
-        _recent.CellText = RecentCell;
-        _recent.ItemActivated += index =>
+        _home = new IconList(this, 192, 108);
+        _home.ItemActivated += index =>
         {
-            if (index >= 0 && index < _recentItems.Count)
-                _player.Registry.Execute(PlayerCommandId.OpenRecent, _recentItems[index].Source);
+            if (index >= 0 && index < _homeItems.Count)
+                _player.Registry.Execute(PlayerCommandId.OpenRecent, _homeItems[index].Source);
         };
+        // A wrapping list shows more than the design's row of five cards.
+        _player.HomeSectionCardLimit = 24;
+        foreach (IReadOnlyList<HomeMediaItem> section in new[] { _player.HomeContinueItems, _player.HomeRecentItems, _player.HomeFavoriteItems })
+            ((System.Collections.Specialized.INotifyCollectionChanged)section).CollectionChanged += (_, _) => _homeDirty = true;
         _bar = new ControlBar(this, _player);
 
         _queueTitle = new Label(this, "Queue");
@@ -146,9 +151,18 @@ internal sealed unsafe class MainWindow : Window
             _queueList.FitColumns();
         }
         width -= panel;
-        _video.SetBounds(0, 0, width, height);
-        _recent.SetBounds(margin, margin, width - 2 * margin, height - 2 * margin);
-        _recent.FitColumns();
+        _home.SetBounds(margin, margin, width - 2 * margin, height - 2 * margin);
+        if (_player.ShowMiniPlayer)
+        {
+            // The mini player: the video itself, small in the corner of Home.
+            int miniWidth = Math.Min(Scale(320), width / 2), miniHeight = miniWidth * 9 / 16;
+            _video.SetBounds(width - margin - miniWidth, height - margin - miniHeight, miniWidth, miniHeight);
+            SetWindowPos(_video.Handle, HWND.HWND_TOP, 0, 0, 0, 0, SWP.SWP_NOMOVE | SWP.SWP_NOSIZE | SWP.SWP_NOACTIVATE);
+        }
+        else
+        {
+            _video.SetBounds(0, 0, width, height);
+        }
         PlaceBar();
     }
 
@@ -267,24 +281,63 @@ internal sealed unsafe class MainWindow : Window
 
     private void Refresh()
     {
-        // The video takes the recent list's place while media is loaded.
-        if (_video.IsVisible != _player.HasPlayableMedia)
+        // Home, or the player; on Home, media that plays shows as the mini player.
+        bool home = _player.IsHomeOpen || !_player.HasPlayableMedia;
+        bool video = _player.HasPlayableMedia;
+        if (_home.IsVisible != home || _video.IsVisible != video || _miniPlayer != _player.ShowMiniPlayer)
         {
-            _video.IsVisible = _player.HasPlayableMedia;
-            _recent.IsVisible = !_player.HasPlayableMedia;
-            PlaceBar();
+            _home.IsVisible = home;
+            _video.IsVisible = video;
+            _miniPlayer = _player.ShowMiniPlayer;
+            Relayout();
         }
+        if (_homeDirty && home)
+            RefreshHome();
         _chrome.SetPlaybackState(_player.IsPlaying, _settings.Current.AutoHideControls);
-        string title = _player.HasPlayableMedia ? _player.TitleBarText : string.Empty;
+        string title = _player.HasPlayableMedia && !home ? _player.TitleBarText : string.Empty;
         Title = title.Length == 0 ? "Conic" : $"{title} - Conic";
-        if (!ReferenceEquals(_recentItems, _player.RecentItems))
-        {
-            _recentItems = _player.RecentItems;
-            _recent.ItemCount = _recentItems.Count;
-        }
         RefreshQueue();
         ShowBarIfWanted();
         _bar.Invalidate();
+    }
+
+    /// <summary>Home's sections as groups, each card's thumbnail asked from the shell.</summary>
+    private void RefreshHome()
+    {
+        _homeDirty = false;
+        int version = ++_homeVersion;
+        List<(int, string)> groups = [];
+        List<HomeMediaItem> items = [];
+        List<IconListItem> cards = [];
+        foreach ((int id, string header, IReadOnlyList<HomeMediaItem> section) in new[]
+        {
+            (1, "Continue watching", _player.HomeContinueItems),
+            (2, "Recent", _player.HomeRecentItems),
+            (3, "Favorites", _player.HomeFavoriteItems),
+        })
+        {
+            if (section.Count == 0) continue;
+            groups.Add((id, header));
+            foreach (HomeMediaItem item in section)
+            {
+                items.Add(item);
+                cards.Add(new IconListItem(id, item.Title));
+            }
+        }
+        _homeItems = items;
+        _home.SetItems(groups, cards);
+        int width = _home.ImageWidth, height = _home.ImageHeight;
+        for (int index = 0; index < items.Count; index++)
+        {
+            int card = index;
+            _thumbnails.Request(items[index].Source, width, height, bitmap =>
+            {
+                // Home may have changed while the shell worked.
+                if (version == _homeVersion)
+                    _home.SetImage(card, (HBITMAP)bitmap);
+                DeleteObject((HGDIOBJ)bitmap);
+            });
+        }
     }
 
     /// <summary>
@@ -326,7 +379,8 @@ internal sealed unsafe class MainWindow : Window
         return cursor.x >= window.left && cursor.x < window.right && cursor.y >= window.top && cursor.y < window.bottom;
     }
 
-    private void ShowBarIfWanted() => _bar.IsVisible = _video.IsVisible && !IsIconic(Handle) && _chrome.IsVisible;
+    // No bar over the mini player: Home is showing.
+    private void ShowBarIfWanted() => _bar.IsVisible = _video.IsVisible && !_player.ShowMiniPlayer && !IsIconic(Handle) && _chrome.IsVisible;
 
     /// <summary>Puts the floating bar over the bottom of the video.</summary>
     private void PlaceBar()
@@ -381,18 +435,6 @@ internal sealed unsafe class MainWindow : Window
             // The item that plays shows a play triangle instead of its number.
             ? (item.IsCurrent ? "▶" : (item.Index + 1).ToString(CultureInfo.CurrentCulture))
             : item.Name;
-    }
-
-    private string RecentCell(int row, int column)
-    {
-        if (row < 0 || row >= _recentItems.Count) return string.Empty;
-        RecentMediaEntry entry = _recentItems[row];
-        return column switch
-        {
-            0 => entry.DisplayName,
-            1 => Uri.TryCreate(entry.Source, UriKind.Absolute, out Uri? uri) && !uri.IsFile ? uri.Host : Path.GetDirectoryName(entry.Source) ?? entry.Source,
-            _ => entry.LastOpenedUtc.ToLocalTime().ToString("g", CultureInfo.CurrentCulture),
-        };
     }
 
     private void ShowAbout()

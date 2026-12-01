@@ -37,8 +37,10 @@ foreach ($lib in Get-ChildItem -LiteralPath $libs -Filter *.lib) {
     $dll = $null
     foreach ($line in & $dumpbin /headers $lib.FullName) {
         if ($line -match '^\s+DLL name\s+:\s+(\S+)') { $dll = $Matches[1].ToLowerInvariant() }
-        # An export by ordinal (ws2_32's) has no Name line: its symbol is its name.
+        # An export by ordinal (ws2_32's) has no Name line: its symbol is its
+        # name, and "#ordinal" is what an import by ordinal matches.
         elseif ($line -match '^\s+Symbol name\s+:\s+(\S+)' -and $dll) { [void]$exports.Add("$dll`t$($Matches[1])") }
+        elseif ($line -match '^\s+Ordinal\s+:\s+(\d+)' -and $dll) { [void]$exports.Add("$dll`t#$($Matches[1])"); $dll = $null }
         elseif ($line -match '^\s+Name\s+:\s+(\S+)' -and $dll) { [void]$exports.Add("$dll`t$($Matches[1])"); $dll = $null }
     }
 }

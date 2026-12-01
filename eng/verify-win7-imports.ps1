@@ -61,7 +61,7 @@ foreach ($file in $files) {
             if (-not $known.Contains("$dll`t$($Matches[1])")) { $failures.Add("$($file.Name): $dll!$($Matches[1])") }
         }
         elseif ($line -match '^\s+Ordinal\s+(\d+)') {
-            $failures.Add("$($file.Name): $dll ordinal $($Matches[1]) (import it with GetProcAddress)")
+            if (-not $known.Contains("$dll`t#$($Matches[1])")) { $failures.Add("$($file.Name): $dll ordinal $($Matches[1])") }
         }
     }
 }

@@ -53,6 +53,7 @@ public static class PlayerMenus
         List<PlayerMenuItem> view =
         [
             Item("Home", PlayerCommandId.ShowHome),
+            Item("Now Playing", PlayerCommandId.ShowPlayer),
             Item("Library", PlayerCommandId.OpenLibrary),
             PlayerMenuItem.Separator,
             Item("Picture in Picture", PlayerCommandId.TogglePictureInPicture),

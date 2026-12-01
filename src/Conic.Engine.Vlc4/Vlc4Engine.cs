@@ -80,12 +80,22 @@ public sealed unsafe class Vlc4Engine : IMediaEngine, IPlayerTransport
         set => Volatile.Write(ref _openArguments, (value ?? []).ToArray());
     }
 
+    /// <summary>
+    /// The window the video is drawn into (an HWND on Windows), or 0 for
+    /// none. Later opens give it to VLC's drawable window module, which
+    /// renders into it and follows its size.
+    /// </summary>
+    public nint VideoWindow { get; set; }
+
     public void Open(string source)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         long generation = _states.BeginOpen(source);
-        string[] arguments = [.. _baseArguments, .. OpenArguments];
+        string[] video = VideoWindow != 0 && OperatingSystem.IsWindows()
+            ? [$"--drawable-hwnd={VideoWindow.ToString(System.Globalization.CultureInfo.InvariantCulture)}"]
+            : [];
+        string[] arguments = [.. _baseArguments, .. video, .. OpenArguments];
         Post(() => OpenOnEngine(source, generation, arguments));
     }
 

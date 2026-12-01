@@ -22,6 +22,7 @@ internal sealed unsafe class MainWindow : Window
     private readonly MenuBar _menu;
     private readonly Dictionary<int, PlayerMenuItem> _menuItems = [];
     private readonly ListView _recent;
+    private readonly VideoView _video;
     private readonly Label _elapsed;
     private readonly Slider _seek;
     private readonly Label _duration;
@@ -35,6 +36,9 @@ internal sealed unsafe class MainWindow : Window
     private readonly Slider _volume;
     private IReadOnlyList<RecentMediaEntry> _recentItems = [];
 
+    /// <summary>The window VLC draws the video into.</summary>
+    public nint VideoHandle => (nint)_video.Handle;
+
     public MainWindow(PlayerPresentationViewModel player, PlayerSettingsService settings, UiThread ui)
         : base("Conic", 960, 600, minimumWidth: 560, minimumHeight: 360)
     {
@@ -44,6 +48,7 @@ internal sealed unsafe class MainWindow : Window
         _menu = new MenuBar(BuildMenu(PlayerMenus.MenuBar(MenuPlatform.Windows)));
         _menu.AttachTo(this);
 
+        _video = new VideoView(this) { IsVisible = false };
         _recent = new ListView(this);
         _recent.AddColumn("Recent media", 320);
         _recent.AddColumn("Location", 380);
@@ -96,6 +101,7 @@ internal sealed unsafe class MainWindow : Window
         int seek = buttons - gap - row;
         _recent.SetBounds(margin, margin, width - 2 * margin, seek - gap - margin);
         _recent.FitColumns();
+        _video.SetBounds(margin, margin, width - 2 * margin, seek - gap - margin);
 
         _elapsed.SetBounds(margin, seek, time, row);
         _seek.SetBounds(margin + time + gap, seek, width - 2 * (margin + time + gap), row);
@@ -193,6 +199,12 @@ internal sealed unsafe class MainWindow : Window
         if (!_volume.IsDragging) _volume.Value = (int)Math.Round(_player.Volume);
         string title = _player.HasPlayableMedia ? _player.MediaTitle : string.Empty;
         Update(_nowPlaying, title);
+        // The video takes the recent list's place while media is loaded.
+        if (_video.IsVisible != _player.HasPlayableMedia)
+        {
+            _video.IsVisible = _player.HasPlayableMedia;
+            _recent.IsVisible = !_player.HasPlayableMedia;
+        }
         Title = title.Length == 0 ? "Conic" : $"{_player.TitleBarText} - Conic";
         if (!ReferenceEquals(_recentItems, _player.RecentItems))
         {

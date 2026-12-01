@@ -38,7 +38,7 @@ internal static unsafe class Program
         // VLC preparses in vlc-preparser.exe, which it runs from beside the
         // main executable; without it, it preparses nothing.
         bool preparser = File.Exists(Path.Combine(AppContext.BaseDirectory, "vlc-preparser.exe"));
-        string[] arguments = ["--no-video", "--no-video-title-show", .. preparser ? Array.Empty<string>() : ["--no-auto-preparse"]];
+        string[] arguments = ["--no-video-title-show", .. preparser ? Array.Empty<string>() : ["--no-auto-preparse"]];
         using Vlc4Engine engine = new(arguments);
 
         MainWindow? window = null;
@@ -52,6 +52,7 @@ internal static unsafe class Program
         engine.StateChanged += (_, state) => ui.Post(() => player.ApplyEngineState(state));
 
         window = new MainWindow(player, settings, ui);
+        engine.VideoWindow = window.VideoHandle;
         window.Show();
         if (args.Length > 0)
             player.OpenCommandLine(args);

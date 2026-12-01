@@ -77,6 +77,15 @@ public abstract unsafe class LayeredWindow
     /// <summary>Draws the window again.</summary>
     public void Invalidate() => Render();
 
+    /// <summary>The window's place on the screen, in pixels.</summary>
+    public RECT ScreenBounds => new() { left = _x, top = _y, right = _x + _width, bottom = _y + _height };
+
+    /// <summary>
+    /// The UI Automation provider (an IRawElementProviderSimple pointer) that
+    /// describes the drawn content to screen readers, or 0 for none.
+    /// </summary>
+    protected virtual nint AccessibilityProvider => 0;
+
     /// <summary>Draws the content, in pixels, on a transparent surface.</summary>
     protected abstract void OnRender(ID2D1RenderTarget* target, float width, float height);
 
@@ -170,6 +179,8 @@ public abstract unsafe class LayeredWindow
         float x = (short)LOWORD(lParam), y = (short)HIWORD(lParam);
         switch (message)
         {
+            case WM.WM_GETOBJECT when (int)(nint)lParam == Accessibility.Uia.RootObjectId && AccessibilityProvider is not 0 and var provider:
+                return Accessibility.Uia.UiaReturnRawElementProvider((nint)Handle, (nint)wParam, (nint)lParam, provider);
             case WM.WM_MOUSEACTIVATE:
                 return MA_NOACTIVATE;
             case WM.WM_MOUSEMOVE:

@@ -1,5 +1,6 @@
 using Conic.ViewModels;
 using Conic.Win32;
+using Conic.Win32.Accessibility;
 using Player.Application;
 using TerraFX.Interop.DirectX;
 using TerraFX.Interop.Windows;
@@ -12,7 +13,7 @@ namespace Conic.Windows;
 /// volume, the queue and full screen. It runs the shared commands and reads
 /// the shared player view model, as the native controls do.
 /// </summary>
-internal sealed unsafe class ControlBar : LayeredWindow
+internal sealed unsafe class ControlBar : LayeredWindow, IAccessibleChrome
 {
     public const int HeightDip = 96;
     public const int MaximumWidthDip = 760;
@@ -37,6 +38,8 @@ internal sealed unsafe class ControlBar : LayeredWindow
     private D2D_RECT_F _volumeTrack;
     private IDWriteTextFormat* _timeFormat;
     private float _timeFormatScale;
+    private IReadOnlyList<AccessibleElement> _elements = [];
+    private ChromeAccessibilityRoot? _accessibility;
 
     public ControlBar(Window owner, PlayerPresentationViewModel player)
         : base(owner) => _player = player;
@@ -89,9 +92,65 @@ internal sealed unsafe class ControlBar : LayeredWindow
         DrawButton(target, brushes, _player.IsPlaying ? "Pause" : "Play", PlayerCommandId.TogglePause, middle - play / 2, rowTwoMiddle, play, 30 * s);
         DrawButton(target, brushes, "Forward10Sec", PlayerCommandId.SkipForward, middle + play / 2 + gap, rowTwoMiddle, button, 24 * s);
 
-        DrawButton(target, brushes, "Fullscreen", PlayerCommandId.ToggleFullscreen, width - pad - button, rowTwoMiddle, button, 22 * s);
         DrawButton(target, brushes, "Queue", PlayerCommandId.ToggleQueue, width - pad - 2 * button - 4 * s, rowTwoMiddle, button, 22 * s);
+        DrawButton(target, brushes, "Fullscreen", PlayerCommandId.ToggleFullscreen, width - pad - button, rowTwoMiddle, button, 22 * s);
+        PublishElements();
     }
+
+    public string Name => "Playback controls";
+
+    public RECT Bounds => ScreenBounds;
+
+    public IReadOnlyList<AccessibleElement> Elements => Volatile.Read(ref _elements);
+
+    protected override nint AccessibilityProvider => (_accessibility ??= new ChromeAccessibilityRoot(this)).Provider;
+
+    public void Invoke(string id)
+    {
+        if (Enum.TryParse(id, out PlayerCommandId command) && _player.Registry.CanExecute(command))
+            _player.Registry.Execute(command);
+    }
+
+    public void SetValue(string id, double value)
+    {
+        if (id == "seek") _player.Position = value / 100;
+        else if (id == "volume") _player.Volume = value;
+    }
+
+    /// <summary>What screen readers see: the controls just drawn, in screen pixels.</summary>
+    private void PublishElements()
+    {
+        RECT window = ScreenBounds;
+        List<AccessibleElement> elements = [];
+        foreach (Hit hit in _hits)
+        {
+            RECT bounds = new()
+            {
+                left = window.left + (int)hit.Bounds.left,
+                top = window.top + (int)hit.Bounds.top,
+                right = window.left + (int)hit.Bounds.right,
+                bottom = window.top + (int)hit.Bounds.bottom,
+            };
+            elements.Add(hit.Kind switch
+            {
+                HitKind.Seek => new("seek", "Seek", AccessibleRole.Slider, bounds, _player.CanSeek, Math.Round(_player.Position * 100, 1), 100),
+                HitKind.Volume => new("volume", "Volume", AccessibleRole.Slider, bounds, true, Math.Round(_player.Volume), _player.MaximumVolume),
+                _ => new(hit.Command.ToString(), ButtonName(hit.Command), AccessibleRole.Button, bounds, _player.Registry.CanExecute(hit.Command)),
+            });
+        }
+        Volatile.Write(ref _elements, elements);
+    }
+
+    private string ButtonName(PlayerCommandId command) => command switch
+    {
+        PlayerCommandId.ToggleMute => _player.IsMuted ? "Unmute" : "Mute",
+        PlayerCommandId.TogglePause => _player.IsPlaying ? "Pause" : "Play",
+        PlayerCommandId.SkipBackward => _player.SkipBackwardMenuText,
+        PlayerCommandId.SkipForward => _player.SkipForwardMenuText,
+        PlayerCommandId.ToggleQueue => "Playback queue",
+        PlayerCommandId.ToggleFullscreen => "Full screen",
+        _ => command.ToString(),
+    };
 
     protected override void OnMouseMove(float x, float y)
     {

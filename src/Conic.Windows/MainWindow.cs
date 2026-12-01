@@ -35,6 +35,7 @@ internal sealed unsafe class MainWindow : Window
     private readonly Button _mute;
     private readonly Slider _volume;
     private IReadOnlyList<RecentMediaEntry> _recentItems = [];
+    private readonly ControlBar? _bar;
 
     /// <summary>The window VLC draws the video into.</summary>
     public nint VideoHandle => (nint)_video.Handle;
@@ -88,10 +89,29 @@ internal sealed unsafe class MainWindow : Window
         _volume.Dragging += value => _player.Volume = value;
         _volume.Changed += value => _player.Volume = value;
 
+        // Option B (the default): Conic's control bar floats over the video.
+        // CONIC_CHROME=native keeps option A, standard controls below it.
+        if (Environment.GetEnvironmentVariable("CONIC_CHROME") != "native")
+        {
+            _bar = new ControlBar(this, _player);
+            foreach (Control control in NativeTransport)
+                control.IsVisible = false;
+        }
+
         _player.PropertyChanged += OnPlayerChanged;
         _player.AboutRequested += (_, _) => ShowAbout();
         ui.PreTranslate = OnKey;
         Refresh();
+    }
+
+    private Control[] NativeTransport => [_elapsed, _seek, _duration, _open, _playPause, _stop, _back, _forward, _nowPlaying, _mute, _volume];
+
+    protected override LRESULT? OnMessage(uint message, WPARAM wParam, LPARAM lParam)
+    {
+        // The bar is a window of its own: it follows this one.
+        if (message is WM.WM_MOVE or WM.WM_WINDOWPOSCHANGED)
+            PlaceBar();
+        return null;
     }
 
     protected override void OnLayout(int width, int height)
@@ -99,6 +119,15 @@ internal sealed unsafe class MainWindow : Window
         int margin = Scale(12), gap = Scale(8), row = Scale(30), time = Scale(64);
         int buttons = height - margin - row;
         int seek = buttons - gap - row;
+        if (_bar is not null)
+        {
+            // The video fills the window, the recent list keeps a margin.
+            _video.SetBounds(0, 0, width, height);
+            _recent.SetBounds(margin, margin, width - 2 * margin, height - 2 * margin);
+            _recent.FitColumns();
+            PlaceBar();
+            return;
+        }
         _recent.SetBounds(margin, margin, width - 2 * margin, seek - gap - margin);
         _recent.FitColumns();
         _video.SetBounds(margin, margin, width - 2 * margin, seek - gap - margin);
@@ -204,6 +233,7 @@ internal sealed unsafe class MainWindow : Window
         {
             _video.IsVisible = _player.HasPlayableMedia;
             _recent.IsVisible = !_player.HasPlayableMedia;
+            PlaceBar();
         }
         Title = title.Length == 0 ? "Conic" : $"{_player.TitleBarText} - Conic";
         if (!ReferenceEquals(_recentItems, _player.RecentItems))
@@ -211,6 +241,26 @@ internal sealed unsafe class MainWindow : Window
             _recentItems = _player.RecentItems;
             _recent.ItemCount = _recentItems.Count;
         }
+        _bar?.Invalidate();
+    }
+
+    /// <summary>Puts the floating bar over the bottom of the video, or hides it.</summary>
+    private void PlaceBar()
+    {
+        if (_bar is null)
+            return;
+        if (!_video.IsVisible || IsIconic(Handle))
+        {
+            _bar.IsVisible = false;
+            return;
+        }
+        RECT video;
+        GetWindowRect(_video.Handle, &video);
+        int margin = Scale(ControlBar.MarginDip);
+        int width = Math.Min(video.right - video.left - 2 * margin, Scale(ControlBar.MaximumWidthDip));
+        int height = Scale(ControlBar.HeightDip);
+        _bar.SetBounds(video.left + (video.right - video.left - width) / 2, video.bottom - margin - height, width, height);
+        _bar.IsVisible = true;
     }
 
     private static void Update(Control control, string text)

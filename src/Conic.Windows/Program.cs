@@ -72,6 +72,11 @@ internal static unsafe class Program
 
         window = new MainWindow(player, settings, ui);
         engine.VideoWindow = window.VideoHandle;
+        using MediaSession session = new(player);
+        MediaControls? media = OperatingSystem.IsWindowsVersionAtLeast(6, 3) ? MediaControls.TryCreate(window.Handle, session) : null;
+        session.Attach(media);
+        // Without Windows' media controls the media keys come to the window.
+        if (media is null) window.MediaKeys = session.Press;
         window.Show();
         if (args.Length > 0)
             player.OpenCommandLine(args);

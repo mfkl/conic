@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.ComponentModel;
 using System.Globalization;
 using Conic.Engine.Vlc4;
+using Conic.Services;
 using Conic.ViewModels;
 using Conic.Win32;
 using Player.Application;
@@ -65,6 +66,9 @@ internal sealed unsafe class MainWindow : Window
     private SettingsWindow? _settingsWindow;
     private MessagesWindow? _messagesWindow;
     private PromptWindow? _prompt;
+
+    /// <summary>Where media keys go, when they come to the window.</summary>
+    public Action<MediaSessionButton>? MediaKeys { get; set; }
 
     /// <summary>The window VLC draws the video into.</summary>
     public nint VideoHandle => (nint)_video.Handle;
@@ -181,6 +185,9 @@ internal sealed unsafe class MainWindow : Window
                 _menuOpen = false;
                 _lastActivity = Environment.TickCount64;
                 break;
+            case WM.WM_APPCOMMAND when MediaKeys is { } press && MediaKey((int)(HIWORD(lParam) & 0x0FFF)) is { } button:
+                press(button);
+                return 1;
             case WM.WM_CONTEXTMENU:
                 ShowContextMenu((HWND)(nint)wParam, lParam);
                 return 0;
@@ -313,6 +320,17 @@ internal sealed unsafe class MainWindow : Window
                 break;
         }
     }
+
+    private static MediaSessionButton? MediaKey(int command) => command switch
+    {
+        APPCOMMAND.APPCOMMAND_MEDIA_PLAY_PAUSE => MediaSessionButton.TogglePause,
+        APPCOMMAND.APPCOMMAND_MEDIA_PLAY => MediaSessionButton.Play,
+        APPCOMMAND.APPCOMMAND_MEDIA_PAUSE => MediaSessionButton.Pause,
+        APPCOMMAND.APPCOMMAND_MEDIA_STOP => MediaSessionButton.Stop,
+        APPCOMMAND.APPCOMMAND_MEDIA_PREVIOUSTRACK => MediaSessionButton.Previous,
+        APPCOMMAND.APPCOMMAND_MEDIA_NEXTTRACK => MediaSessionButton.Next,
+        _ => null,
+    };
 
     // A letter opens that letter's menu.
     private void ShowMoreMenu(char key = '\0')

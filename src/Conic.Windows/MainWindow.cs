@@ -27,6 +27,7 @@ internal sealed unsafe class MainWindow : Window
     private readonly PlayerPresentationViewModel _player;
     private readonly PlayerSettingsService _settings;
     private readonly TitleBar _titleBar;
+    private readonly Taskbar _taskbar;
     // Home's sections, beside its content.
     private readonly HomeNav _nav;
     private bool _sidebarOpen = true;
@@ -83,6 +84,7 @@ internal sealed unsafe class MainWindow : Window
         Painter painter = new();
         _titleBar = new TitleBar(this, player, painter);
         _titleBar.Clicked += OnTitleClicked;
+        _taskbar = new Taskbar(this, player);
         _nav = new HomeNav(this, player, painter);
         UseCustomFrame();
 
@@ -126,6 +128,8 @@ internal sealed unsafe class MainWindow : Window
         // Messages during creation come before the title bar exists.
         if (_titleBar is null)
             return null;
+        if (_taskbar.OnMessage(message, wParam, lParam) is { } taskbar)
+            return taskbar;
         if (_titleBar.OnMessage(message, wParam, lParam) is { } title)
             return title;
         if (_nav.OnMessage(message, wParam, lParam) is { } nav)
@@ -543,6 +547,7 @@ internal sealed unsafe class MainWindow : Window
         string title = _player.HasPlayableMedia && !home ? _player.TitleBarText : string.Empty;
         Title = title.Length == 0 ? "Conic" : $"{title} - Conic";
         _titleBar.Update();
+        _taskbar.Update();
         RefreshDrawer();
         ShowBarIfWanted();
         _bar.Invalidate();

@@ -161,6 +161,56 @@ public static unsafe class Direct2D
         _32 = a._31 * b._12 + a._32 * b._22 + b._32,
     };
 
+    /// <summary>A size x size HICON of the icon in one color, for Windows' own UI; the caller destroys it.</summary>
+    public static HICON CreateIcon(IconData icon, int size, DXGI_RGBA color)
+    {
+        BITMAPINFO info = new()
+        {
+            bmiHeader = new BITMAPINFOHEADER { biSize = (uint)sizeof(BITMAPINFOHEADER), biWidth = size, biHeight = -size, biPlanes = 1, biBitCount = 32 },
+        };
+        HDC screen = GetDC(HWND.NULL);
+        uint* bits;
+        HBITMAP picture = CreateDIBSection(screen, &info, DIB_RGB_COLORS, (void**)&bits, HANDLE.NULL, 0);
+        HDC context = CreateCompatibleDC(screen);
+        ReleaseDC(HWND.NULL, screen);
+        HGDIOBJ previous = SelectObject(context, (HGDIOBJ)picture);
+        D2D1_RENDER_TARGET_PROPERTIES properties = new()
+        {
+            pixelFormat = new D2D1_PIXEL_FORMAT { format = DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode = D2D1_ALPHA_MODE.D2D1_ALPHA_MODE_PREMULTIPLIED },
+        };
+        ID2D1DCRenderTarget* target;
+        if (Factory->CreateDCRenderTarget(&properties, &target).SUCCEEDED)
+        {
+            RECT area = new() { right = size, bottom = size };
+            target->BindDC(context, &area);
+            target->BeginDraw();
+            DXGI_RGBA clear = default;
+            target->Clear(&clear);
+            ID2D1SolidColorBrush* brush;
+            target->CreateSolidColorBrush(&color, null, &brush);
+            DrawIcon((ID2D1RenderTarget*)target, icon, new D2D_RECT_F(0, 0, size, size), (ID2D1Brush*)brush);
+            brush->Release();
+            target->EndDraw(null, null);
+            target->Release();
+        }
+        SelectObject(context, previous);
+        DeleteDC(context);
+        // Icons take straight alpha.
+        for (int index = 0; index < size * size; index++)
+        {
+            uint pixel = bits[index], alpha = pixel >> 24;
+            if (alpha is 0 or 255) continue;
+            uint red = ((pixel >> 16) & 0xFF) * 255 / alpha, green = ((pixel >> 8) & 0xFF) * 255 / alpha, blue = (pixel & 0xFF) * 255 / alpha;
+            bits[index] = (alpha << 24) | (red << 16) | (green << 8) | blue;
+        }
+        HBITMAP mask = CreateBitmap(size, size, 1, 1, null);
+        ICONINFO parts = new() { fIcon = true, hbmColor = picture, hbmMask = mask };
+        HICON result = CreateIconIndirect(&parts);
+        DeleteObject(picture);
+        DeleteObject(mask);
+        return result;
+    }
+
     public static void ThrowIfFailed(HRESULT result, string what)
     {
         if (result.FAILED)

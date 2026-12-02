@@ -220,8 +220,6 @@ public abstract unsafe partial class Window
     {
         if (OnMessage(message, wParam, lParam) is { } handled)
             return handled;
-        if (DrawDarkMenuBar(message, wParam, lParam) is { } menuBar)
-            return menuBar;
         switch (message)
         {
             case WM.WM_SIZE:

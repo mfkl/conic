@@ -21,15 +21,10 @@ public sealed unsafe class MenuBar
     public HMENU Handle { get; }
 
     // A popup menu: the chosen command id, or 0.
-    public int Show(Window owner, int x, int y) =>
-        TrackPopupMenuEx(Handle, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, owner.Handle, null);
+    public int Show(Window owner, int x, int y, bool rightAligned = false) =>
+        TrackPopupMenuEx(Handle, TPM_RETURNCMD | TPM_RIGHTBUTTON | (rightAligned ? TPM_RIGHTALIGN : 0), x, y, owner.Handle, null);
 
     public void Destroy() => DestroyMenu(Handle);
-
-    public void AttachTo(Window window) => SetMenu(window.Handle, Handle);
-
-    /// <summary>Takes the menu bar off the window (full screen) without destroying it.</summary>
-    public static void DetachFrom(Window window) => SetMenu(window.Handle, HMENU.NULL);
 
     /// <summary>The command ids of a popup menu (the one about to open in WM_INITMENUPOPUP).</summary>
     public IReadOnlyList<int> ItemsOf(HMENU popup) => _popupItems.TryGetValue((nint)popup, out List<int>? ids) ? ids : [];

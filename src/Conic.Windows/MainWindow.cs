@@ -12,10 +12,11 @@ using MenuItem = Conic.Win32.MenuItem;
 namespace Conic.Windows;
 
 /// <summary>
-/// The player window: the menu bar, recent media when nothing plays, and
-/// the video under Conic's floating control bar, bound to the shared
+/// The player window: Conic's title bar, recent media when nothing plays,
+/// and the video under Conic's floating control bar, bound to the shared
 /// <see cref="PlayerPresentationViewModel"/>. The menus and lists are
-/// standard Windows controls; Conic draws only the chrome over the video.
+/// standard Windows controls; Conic draws the title bar and the chrome over
+/// the video.
 /// </summary>
 internal sealed unsafe class MainWindow : Window
 {
@@ -24,6 +25,8 @@ internal sealed unsafe class MainWindow : Window
     private const uint ChromeTimerMilliseconds = 250;
     private readonly PlayerPresentationViewModel _player;
     private readonly PlayerSettingsService _settings;
+    private readonly TitleBar _titleBar;
+    // File, Playback, View and Help, under the title bar's ⋮.
     private readonly MenuBar _menu;
     private readonly Dictionary<int, PlayerMenuItem> _menuItems = [];
     private MenuBar? _contextMenu;
@@ -62,8 +65,10 @@ internal sealed unsafe class MainWindow : Window
         _player = player;
         _settings = settings;
 
-        _menu = new MenuBar(BuildMenu(PlayerMenus.MenuBar(MenuPlatform.Windows)));
-        _menu.AttachTo(this);
+        _menu = new MenuBar(BuildMenu(PlayerMenus.MenuBar(MenuPlatform.Windows)), popup: true);
+        _titleBar = new TitleBar(this, player);
+        _titleBar.Clicked += OnTitleClicked;
+        UseCustomFrame();
 
         _video = new VideoView(this) { IsVisible = false };
         _home = new IconList(this, 192, 108);
@@ -96,8 +101,49 @@ internal sealed unsafe class MainWindow : Window
 
     protected override LRESULT? OnMessage(uint message, WPARAM wParam, LPARAM lParam)
     {
+        // Messages during creation come before the title bar exists.
+        if (_titleBar is null)
+            return null;
+        if (_titleBar.OnMessage(message, wParam, lParam) is { } title)
+            return title;
         switch (message)
         {
+            // Without a caption: the client area starts at the window's top, below the
+            // monitor's edge when maximized.
+            case WM.WM_NCCALCSIZE when wParam != 0 && _titleBar.HasWindowButtons && !_fullscreen:
+                RECT* bounds = (RECT*)lParam;
+                int top = bounds->top, left = bounds->left;
+                DefWindowProcW(Handle, message, wParam, lParam);
+                _titleBar.ResizeBorder = bounds->left - left;
+                bounds->top = top + (IsZoomed(Handle) ? bounds->left - left : 0);
+                return 0;
+            case WM.WM_NCHITTEST:
+                LRESULT hit = DefWindowProcW(Handle, message, wParam, lParam);
+                if (hit != HTCLIENT) return hit;
+                POINT point = new() { x = (short)LOWORD(lParam), y = (short)HIWORD(lParam) };
+                ScreenToClient(Handle, &point);
+                return _titleBar.HitTest(point);
+            case WM.WM_PAINT:
+                PAINTSTRUCT paint;
+                HDC context = BeginPaint(Handle, &paint);
+                RECT client;
+                GetClientRect(Handle, &client);
+                _titleBar.Paint(context, client.right);
+                EndPaint(Handle, &paint);
+                return 0;
+            case WM.WM_ERASEBKGND:
+                RECT below;
+                GetClientRect(Handle, &below);
+                below.top = _titleBar.Height;
+                FillRect((HDC)(nint)wParam, &below, BackgroundBrush);
+                return 1;
+            // Alt, F10 or Alt and a menu's letter: the ⋮ menu.
+            case WM.WM_SYSCOMMAND when ((nint)wParam & 0xFFF0) == SC.SC_KEYMENU && lParam != ' ':
+                ShowMoreMenu((char)(nint)lParam);
+                return 0;
+            case WM.WM_DWMCOMPOSITIONCHANGED:
+                UseCustomFrame();
+                break;
             // The bar is a window of its own: it follows this one.
             case WM.WM_MOVE:
             case WM.WM_WINDOWPOSCHANGED:
@@ -123,23 +169,24 @@ internal sealed unsafe class MainWindow : Window
 
     protected override void OnLayout(int width, int height)
     {
-        int margin = Scale(12);
+        int margin = Scale(12), top = _titleBar.Height;
+        height -= top;
         // The drawer or the library docks on the right; the video fills the rest.
         int panel = _drawerShown || _libraryShown ? Math.Min(Scale(360), width / 2) : 0;
-        if (_drawerShown) _drawer.SetBounds(width - panel, 0, panel, height);
-        if (_libraryShown) _library.SetBounds(width - panel, 0, panel, height);
+        if (_drawerShown) _drawer.SetBounds(width - panel, top, panel, height);
+        if (_libraryShown) _library.SetBounds(width - panel, top, panel, height);
         width -= panel;
-        _home.SetBounds(margin, margin, width - 2 * margin, height - 2 * margin);
+        _home.SetBounds(margin, top + margin, width - 2 * margin, height - 2 * margin);
         if (_player.ShowMiniPlayer)
         {
             // The mini player: the video itself, small in the corner of Home.
             int miniWidth = Math.Min(Scale(320), width / 2), miniHeight = miniWidth * 9 / 16;
-            _video.SetBounds(width - margin - miniWidth, height - margin - miniHeight, miniWidth, miniHeight);
+            _video.SetBounds(width - margin - miniWidth, top + height - margin - miniHeight, miniWidth, miniHeight);
             SetWindowPos(_video.Handle, HWND.HWND_TOP, 0, 0, 0, 0, SWP.SWP_NOMOVE | SWP.SWP_NOSIZE | SWP.SWP_NOACTIVATE);
         }
         else
         {
-            _video.SetBounds(0, 0, width, height);
+            _video.SetBounds(0, top, width, height);
         }
         PlaceBar();
     }
@@ -206,8 +253,49 @@ internal sealed unsafe class MainWindow : Window
             ShowWindow(Handle, SW.SW_MINIMIZE);
     }
 
+    private void OnTitleClicked(TitlePart part)
+    {
+        switch (part)
+        {
+            case TitlePart.Queue:
+                _player.Registry.Execute(PlayerCommandId.ToggleQueue);
+                break;
+            case TitlePart.More:
+                ShowMoreMenu();
+                break;
+            case TitlePart.Minimize:
+                SendMessageW(Handle, WM.WM_SYSCOMMAND, SC.SC_MINIMIZE, 0);
+                break;
+            case TitlePart.Maximize:
+                SendMessageW(Handle, WM.WM_SYSCOMMAND, IsZoomed(Handle) ? (nuint)SC.SC_RESTORE : SC.SC_MAXIMIZE, 0);
+                break;
+            case TitlePart.Close:
+                Close();
+                break;
+        }
+    }
+
+    // A letter opens that letter's menu.
+    private void ShowMoreMenu(char key = '\0')
+    {
+        RECT more = _titleBar.MoreBounds();
+        POINT corner = new() { x = more.right, y = more.bottom };
+        ClientToScreen(Handle, &corner);
+        if (key != '\0') PostMessageW(Handle, WM.WM_CHAR, key, 0);
+        int chosen = _menu.Show(this, corner.x, corner.y, rightAligned: true);
+        if (chosen != 0) OnMenuCommand(chosen);
+    }
+
+    // Composition off (Windows 7 Basic): Windows' caption, the title bar below it.
+    private void UseCustomFrame()
+    {
+        BOOL composition;
+        _titleBar.HasWindowButtons = DwmIsCompositionEnabled(&composition).SUCCEEDED && composition;
+        SetWindowPos(Handle, HWND.NULL, 0, 0, 0, 0, SWP.SWP_NOMOVE | SWP.SWP_NOSIZE | SWP.SWP_NOZORDER | SWP.SWP_NOACTIVATE | SWP.SWP_FRAMECHANGED);
+    }
+
     /// <summary>
-    /// Full screen: the window loses its frame and menu bar and covers its
+    /// Full screen: the window loses its frame and title bar and covers its
     /// monitor; leaving it restores both and the window's place.
     /// </summary>
     public void ToggleFullscreen()
@@ -220,7 +308,8 @@ internal sealed unsafe class MainWindow : Window
             _windowedStyle = GetWindowLongPtrW(Handle, GWL.GWL_STYLE);
             MONITORINFO monitor = new() { cbSize = (uint)sizeof(MONITORINFO) };
             GetMonitorInfoW(MonitorFromWindow(Handle, MONITOR.MONITOR_DEFAULTTONEAREST), &monitor);
-            MenuBar.DetachFrom(this);
+            _fullscreen = true;
+            _titleBar.IsShown = false;
             SetWindowLongPtrW(Handle, GWL.GWL_STYLE, _windowedStyle & ~(nint)WS.WS_OVERLAPPEDWINDOW);
             RECT area = monitor.rcMonitor;
             SetWindowPos(Handle, HWND.HWND_TOP, area.left, area.top, area.right - area.left, area.bottom - area.top,
@@ -228,14 +317,14 @@ internal sealed unsafe class MainWindow : Window
         }
         else
         {
+            _fullscreen = false;
+            _titleBar.IsShown = true;
             SetWindowLongPtrW(Handle, GWL.GWL_STYLE, _windowedStyle);
-            if (!_chrome.IsMinimal) _menu.AttachTo(this);
             WINDOWPLACEMENT placement = _windowedPlacement;
             SetWindowPlacement(Handle, &placement);
             SetWindowPos(Handle, HWND.NULL, 0, 0, 0, 0,
                 SWP.SWP_NOMOVE | SWP.SWP_NOSIZE | SWP.SWP_NOZORDER | SWP.SWP_NOOWNERZORDER | SWP.SWP_FRAMECHANGED);
         }
-        _fullscreen = !_fullscreen;
         _chrome.SetFullscreen(_fullscreen);
         _player.IsFullscreen = _fullscreen;
         WakeChrome();
@@ -245,15 +334,10 @@ internal sealed unsafe class MainWindow : Window
     // Conic's README, the closest it has to VLC's help.
     private const string HelpUri = "https://github.com/mfkl/conic#readme";
 
-    // Hide UI, VLC's minimal view: no menu bar; the right-click menu and the shortcuts stay.
+    // Hide UI, VLC's minimal view: no control bar; the right-click menu and the shortcuts stay.
     private void ToggleMinimalInterface()
     {
         _chrome.SetMinimal(!_chrome.IsMinimal);
-        if (!_fullscreen)
-        {
-            if (_chrome.IsMinimal) MenuBar.DetachFrom(this);
-            else _menu.AttachTo(this);
-        }
         WakeChrome();
         PlaceBar();
     }
@@ -387,6 +471,7 @@ internal sealed unsafe class MainWindow : Window
         _chrome.SetPlaybackState(_player.IsPlaying, _settings.Current.AutoHideControls);
         string title = _player.HasPlayableMedia && !home ? _player.TitleBarText : string.Empty;
         Title = title.Length == 0 ? "Conic" : $"{title} - Conic";
+        _titleBar.Update();
         RefreshDrawer();
         ShowBarIfWanted();
         _bar.Invalidate();

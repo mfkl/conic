@@ -168,10 +168,16 @@ public abstract unsafe class Control
 
 public sealed class Button : Control
 {
-    public Button(Window parent, string text)
-        : base(parent, "BUTTON", text, WS.WS_TABSTOP | BS.BS_PUSHBUTTON) => ApplyTheme(parent.IsDark);
+    // A toggle stays pressed while checked: the drawer's tabs.
+    public Button(Window parent, string text, bool toggle = false)
+        : base(parent, "BUTTON", text, WS.WS_TABSTOP | (uint)(toggle ? BS.BS_CHECKBOX | BS.BS_PUSHLIKE : BS.BS_PUSHBUTTON)) => ApplyTheme(parent.IsDark);
 
     public event Action? Click;
+
+    public bool IsChecked
+    {
+        set => SendMessageW(Handle, 0xF1 /* BM_SETCHECK */, value ? 1u : 0u, 0);
+    }
 
     internal override void OnCommand(int code)
     {

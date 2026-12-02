@@ -6,7 +6,7 @@ using static TerraFX.Interop.Windows.Windows;
 namespace Conic.Windows;
 
 /// <summary>Open File and Open Folder through the shell's file dialog (Windows Vista and later).</summary>
-internal sealed unsafe class FileDialogs(Func<HWND> owner) : IMediaSourcePicker, IPlaylistDocumentPicker
+internal sealed unsafe class FileDialogs(Func<HWND> owner) : IMediaSourcePicker, IPlaylistDocumentPicker, IExternalTrackPicker
 {
     private static readonly Guid FileOpenDialogClass = new("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7");
     private static readonly Guid FileSaveDialogClass = new("C0B4E2F3-BA21-4773-8DBA-335EC946EB8B");
@@ -32,6 +32,11 @@ internal sealed unsafe class FileDialogs(Func<HWND> owner) : IMediaSourcePicker,
 
     public Task<string?> PickPlaylistToOpenAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(Show(folders: false, types: [("Playlists", "*.m3u;*.m3u8;*.xspf;*.pls")]).FirstOrDefault());
+
+    public Task<string?> PickExternalTrackAsync(MediaTrackKind kind, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Show(folders: false, types: kind == MediaTrackKind.Subtitle
+            ? [("Subtitles", "*.srt;*.ass;*.ssa;*.vtt;*.sub")]
+            : [("Audio files", "*.mp3;*.flac;*.ogg;*.opus;*.m4a;*.aac;*.wav;*.wma;*.ac3;*.dts;*.mka")]).FirstOrDefault());
 
     public Task<string?> PickPlaylistToSaveAsync(CancellationToken cancellationToken = default)
     {

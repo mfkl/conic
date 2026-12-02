@@ -35,14 +35,9 @@ internal sealed unsafe class MainWindow : Window
     private bool _miniPlayer;
     private readonly VideoView _video;
     private readonly ControlBar _bar;
-    // The queue panel, docked beside the video.
-    private readonly Label _queueTitle;
-    private readonly ListView _queueList;
-    private readonly Button _repeat;
-    private readonly Button _shuffle;
-    private readonly Button _clearQueue;
-    private IReadOnlyList<QueueItem> _queueItems = [];
-    private bool _queueShown;
+    // Docked beside the video.
+    private readonly Drawer _drawer;
+    private bool _drawerShown;
     // The bar overlays the video in a window too, so it may hide there.
     private readonly ChromeVisibilityController _chrome = new(overlaysInWindow: true);
     private POINT _lastCursor;
@@ -79,30 +74,7 @@ internal sealed unsafe class MainWindow : Window
             ((System.Collections.Specialized.INotifyCollectionChanged)section).CollectionChanged += (_, _) => _homeDirty = true;
         _bar = new ControlBar(this, _player);
 
-        _queueTitle = new Label(this, "Queue");
-        _queueList = new ListView(this);
-        _queueList.AddColumn("#", 36);
-        _queueList.AddColumn("Title", 264);
-        _queueList.CellText = QueueCell;
-        _queueList.ItemActivated += index =>
-        {
-            if (index >= 0 && index < _queueItems.Count)
-                _player.SelectQueueItemCommand.Execute(_queueItems[index].Token);
-        };
-        _queueList.KeyDown += key =>
-        {
-            int index = _queueList.SelectedIndex;
-            if (key == VK.VK_DELETE && index >= 0 && index < _queueItems.Count)
-                _player.RemoveQueueItemCommand.Execute(_queueItems[index].Token);
-        };
-        _repeat = new Button(this, _player.RepeatLabel);
-        _shuffle = new Button(this, _player.ShuffleLabel);
-        _clearQueue = new Button(this, "Clear");
-        _repeat.Click += () => _player.CycleRepeatCommand.Execute(null);
-        _shuffle.Click += () => _player.ToggleShuffleCommand.Execute(null);
-        _clearQueue.Click += () => _player.ClearQueueCommand.Execute(null);
-        foreach (Control control in QueuePanel)
-            control.IsVisible = false;
+        _drawer = new Drawer(this, _player) { IsVisible = false };
 
         _player.PropertyChanged += OnPlayerChanged;
         _player.AboutRequested += (_, _) => ShowAbout();
@@ -114,8 +86,6 @@ internal sealed unsafe class MainWindow : Window
         SetTimer(Handle, ChromeTimer, ChromeTimerMilliseconds, null);
         Refresh();
     }
-
-    private Control[] QueuePanel => [_queueTitle, _queueList, _repeat, _shuffle, _clearQueue];
 
     protected override LRESULT? OnMessage(uint message, WPARAM wParam, LPARAM lParam)
     {
@@ -147,20 +117,10 @@ internal sealed unsafe class MainWindow : Window
     protected override void OnLayout(int width, int height)
     {
         int margin = Scale(12);
-        // The queue docks on the right; the video fills the rest.
-        int panel = _queueShown ? Math.Min(Scale(320), width / 2) : 0;
+        // The drawer docks on the right; the video fills the rest.
+        int panel = _drawerShown ? Math.Min(Scale(360), width / 2) : 0;
         if (panel > 0)
-        {
-            int left = width - panel + margin, inner = panel - 2 * margin, row = Scale(30), gap = Scale(8);
-            _queueTitle.SetBounds(left, margin, inner, row);
-            int buttons = height - margin - row;
-            int third = (inner - 2 * gap) / 3;
-            _repeat.SetBounds(left, buttons, third, row);
-            _shuffle.SetBounds(left + third + gap, buttons, third, row);
-            _clearQueue.SetBounds(left + 2 * (third + gap), buttons, inner - 2 * (third + gap), row);
-            _queueList.SetBounds(left, margin + row + gap, inner, buttons - gap - (margin + row + gap));
-            _queueList.FitColumns();
-        }
+            _drawer.SetBounds(width - panel, 0, panel, height);
         width -= panel;
         _home.SetBounds(margin, margin, width - 2 * margin, height - 2 * margin);
         if (_player.ShowMiniPlayer)
@@ -194,10 +154,9 @@ internal sealed unsafe class MainWindow : Window
     private void ShowContextMenu(HWND source, LPARAM point)
     {
         IReadOnlyList<PlayerMenuItem>? items = null;
-        if (source == _queueList.Handle)
+        if (source == _drawer.QueueList.Handle)
         {
-            int index = _queueList.ContextItem(point);
-            if (index >= 0 && index < _queueItems.Count) items = PlayerMenus.QueueItemMenu(_queueItems[index].Token);
+            if (_drawer.QueueItemAt(_drawer.QueueList.ContextItem(point)) is { } queued) items = PlayerMenus.QueueItemMenu(queued.Token);
         }
         else if (source == _home.Handle)
         {
@@ -408,7 +367,7 @@ internal sealed unsafe class MainWindow : Window
         _chrome.SetPlaybackState(_player.IsPlaying, _settings.Current.AutoHideControls);
         string title = _player.HasPlayableMedia && !home ? _player.TitleBarText : string.Empty;
         Title = title.Length == 0 ? "Conic" : $"{title} - Conic";
-        RefreshQueue();
+        RefreshDrawer();
         ShowBarIfWanted();
         _bar.Invalidate();
     }
@@ -511,42 +470,17 @@ internal sealed unsafe class MainWindow : Window
         ShowBarIfWanted();
     }
 
-    private void RefreshQueue()
+    private void RefreshDrawer()
     {
-        bool shown = _player.IsQueuePanelOpen;
-        if (shown != _queueShown)
+        bool shown = _player.IsQueueOpen;
+        if (shown != _drawerShown)
         {
-            _queueShown = shown;
-            foreach (Control control in QueuePanel)
-                control.IsVisible = shown;
+            _drawerShown = shown;
+            _drawer.IsVisible = shown;
             Relayout();
         }
-        if (!shown)
-            return;
-        SetText(_queueTitle, $"Queue · {_player.QueueSummaryText}");
-        SetText(_repeat, _player.RepeatLabel);
-        SetText(_shuffle, _player.ShuffleLabel);
-        _clearQueue.IsEnabled = _player.HasQueueItems;
-        if (!ReferenceEquals(_queueItems, _player.VisibleQueueItems))
-        {
-            _queueItems = _player.VisibleQueueItems;
-            _queueList.ItemCount = _queueItems.Count;
-        }
-    }
-
-    private static void SetText(Control control, string text)
-    {
-        if (control.Text != text) control.Text = text;
-    }
-
-    private string QueueCell(int row, int column)
-    {
-        if (row < 0 || row >= _queueItems.Count) return string.Empty;
-        QueueItem item = _queueItems[row];
-        return column == 0
-            // The item that plays shows a play triangle instead of its number.
-            ? (item.IsCurrent ? "▶" : (item.Index + 1).ToString(CultureInfo.CurrentCulture))
-            : item.Name;
+        if (shown)
+            _drawer.Refresh();
     }
 
     private void ShowAbout()

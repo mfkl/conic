@@ -72,6 +72,22 @@ public sealed class QueueTests(ITestOutputHelper output)
         WaitFor(engine, state => state.Repeat == QueueRepeatMode.CurrentItem, "repeat one");
     }
 
+    [SkippableFact]
+    public void RepeatAndOrderCarryToANewCore()
+    {
+        string media = PlaybackTests.RequirePrerequisites();
+        using Vlc4Engine engine = new(Headless);
+        engine.SetRepeatMode(QueueRepeatMode.All);
+        engine.SetOrder(QueueOrder.Random);
+        engine.OpenQueue([media, media]);
+        WaitFor(engine, state => state.Items.Count == 2 && state.Repeat == QueueRepeatMode.All && state.Order == QueueOrder.Random, "the first core");
+
+        engine.OpenArguments = ["--rate=2"];
+        engine.OpenQueue([media, media]);
+        WaitForPlayer(engine, state => Math.Abs(state.PlaybackRate - 2) < 0.01, "a new core");
+        WaitFor(engine, state => state.Repeat == QueueRepeatMode.All && state.Order == QueueOrder.Random, "the new core");
+    }
+
     private PlaybackQueueState WaitFor(Vlc4Engine engine, Func<PlaybackQueueState, bool> condition, string what)
     {
         DateTime deadline = DateTime.UtcNow + Timeout;

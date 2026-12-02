@@ -43,6 +43,9 @@ public sealed unsafe partial class Vlc4Engine : IMediaEngine, IPlayerTransport, 
     private PlayerListenerId* _playerListener;
     private PlayerAoutListenerId* _aoutListener;
     private long _generation;
+    // Each new core starts with them.
+    private PlaylistPlaybackRepeat _repeat = PlaylistPlaybackRepeat.None;
+    private PlaylistPlaybackOrder _order = PlaylistPlaybackOrder.Normal;
     // Until the player has started the open, its Stopped state means "not
     // yet", not "stopped".
     private bool _started;
@@ -267,6 +270,8 @@ public sealed unsafe partial class Vlc4Engine : IMediaEngine, IPlayerTransport, 
             {
                 _playerListener = VlcPlayer.AddListener(core.Player, _playerCallbacks, data);
                 _playlistListener = VlcPlaylist.AddListener(core.Playlist, _playlistCallbacks, data, 0);
+                VlcPlaylist.SetPlaybackRepeat(core.Playlist, _repeat);
+                VlcPlaylist.SetPlaybackOrder(core.Playlist, _order);
             }
             finally { core.Unlock(); }
             // The audio output's functions need no player lock.

@@ -108,11 +108,18 @@ public sealed unsafe partial class Vlc4Engine
             _ => (PlaylistPlaybackRepeat)uint.MaxValue,
         };
         if (repeat != (PlaylistPlaybackRepeat)uint.MaxValue)
-            Post(() => WithPlaylist(core => VlcPlaylist.SetPlaybackRepeat(core.Playlist, repeat)));
+            Post(() =>
+            {
+                _repeat = repeat;
+                WithPlaylist(core => VlcPlaylist.SetPlaybackRepeat(core.Playlist, repeat));
+            });
     }
 
-    public void SetOrder(QueueOrder order) => Post(() => WithPlaylist(core =>
-        VlcPlaylist.SetPlaybackOrder(core.Playlist, order == QueueOrder.Random ? PlaylistPlaybackOrder.Random : PlaylistPlaybackOrder.Normal)));
+    public void SetOrder(QueueOrder order) => Post(() =>
+    {
+        _order = order == QueueOrder.Random ? PlaylistPlaybackOrder.Random : PlaylistPlaybackOrder.Normal;
+        WithPlaylist(core => VlcPlaylist.SetPlaybackOrder(core.Playlist, _order));
+    });
 
     /// <summary>Inserts <paramref name="sources"/> at <paramref name="index"/>; the playlist is locked.</summary>
     private void InsertLocked(VlcCore core, IReadOnlyList<string> sources, int index)

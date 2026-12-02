@@ -40,6 +40,12 @@ internal static unsafe class Program
         bool preparser = File.Exists(Path.Combine(AppContext.BaseDirectory, "vlc-preparser.exe"));
         string[] arguments = ["--no-video-title-show", .. preparser ? Array.Empty<string>() : ["--no-auto-preparse"]];
         using Vlc4Engine engine = new(arguments);
+        engine.SetRepeatMode(QueueModeSettings.Repeat(settings.Current.QueueRepeat));
+        engine.SetOrder(QueueModeSettings.Order(settings.Current.QueueShuffle));
+        void ApplyOpenArguments(PlayerSettings current) => engine.OpenArguments =
+            PlayerEngineOptions.Arguments(current, SecretProtection.Unprotect(current.HttpProxyPasswordProtected));
+        ApplyOpenArguments(settings.Current);
+        settings.Changed += (_, current) => ApplyOpenArguments(current);
 
         MainWindow? window = null;
         PlayerPresentationViewModel player = new(

@@ -169,10 +169,13 @@ internal sealed unsafe class MainWindow : Window
 
     protected override void OnMenuOpening(HMENU menu)
     {
+        IReadOnlyDictionary<PlayerCommandId, string> shortcuts =
+            PlayerShortcutPolicy.Effective(_player.Registry, _settings.Current.ShortcutOverrides);
         foreach (int id in _menu.ItemsOf(menu))
         {
-            if (_menuItems.TryGetValue(id, out PlayerMenuItem? item) && item.Command is { } command)
-                _menu.SetEnabled(id, _player.Registry.CanExecute(command));
+            if (!_menuItems.TryGetValue(id, out PlayerMenuItem? item) || item.Command is not { } command) continue;
+            _menu.SetText(id, item.Header, shortcuts.TryGetValue(command, out string? gesture) ? PlayerShortcutPolicy.Display(gesture) : null);
+            _menu.SetEnabled(id, _player.Registry.CanExecute(command));
         }
     }
 
@@ -245,8 +248,6 @@ internal sealed unsafe class MainWindow : Window
 
     private IReadOnlyList<MenuItem> BuildMenu(IReadOnlyList<PlayerMenuItem> items)
     {
-        IReadOnlyDictionary<PlayerCommandId, string> shortcuts =
-            PlayerShortcutPolicy.Effective(_player.Registry, _settings.Current.ShortcutOverrides);
         List<MenuItem> built = [];
         foreach (PlayerMenuItem item in items)
         {
@@ -262,10 +263,8 @@ internal sealed unsafe class MainWindow : Window
             {
                 int id = FirstMenuId + _menuItems.Count;
                 _menuItems[id] = item;
-                string? shortcut = item.Command is { } command && shortcuts.TryGetValue(command, out string? gesture)
-                    ? PlayerShortcutPolicy.Display(gesture)
-                    : item.WindowAction == MenuWindowAction.Exit ? "Alt+F4" : null;
-                built.Add(new MenuItem(item.Header, id, Shortcut: shortcut));
+                // Command shortcuts are set when the menu opens: they can change.
+                built.Add(new MenuItem(item.Header, id, Shortcut: item.WindowAction == MenuWindowAction.Exit ? "Alt+F4" : null));
             }
         }
         return built;

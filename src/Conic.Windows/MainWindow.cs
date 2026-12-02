@@ -551,14 +551,23 @@ internal sealed unsafe class MainWindow : Window
         for (int index = 0; index < items.Count; index++)
         {
             int card = index;
-            _thumbnails.Request(items[index].Source, width, height, bitmap =>
+            HomeMediaItem item = items[index];
+            SetCard(card, item, HBITMAP.NULL);
+            _thumbnails.Request(item.Source, width, height, bitmap =>
             {
                 // Home may have changed while the shell worked.
                 if (version == _homeVersion)
-                    _home.SetImage(card, (HBITMAP)bitmap);
+                    SetCard(card, item, (HBITMAP)bitmap);
                 DeleteObject((HGDIOBJ)bitmap);
             });
         }
+    }
+
+    private void SetCard(int index, HomeMediaItem item, HBITMAP thumbnail)
+    {
+        HBITMAP card = HomeCards.Compose(this, item, thumbnail, _home.ImageWidth, _home.ImageHeight);
+        _home.SetImage(index, card);
+        DeleteObject((HGDIOBJ)card);
     }
 
     /// <summary>

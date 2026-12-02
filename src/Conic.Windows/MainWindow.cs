@@ -631,10 +631,8 @@ internal sealed unsafe class MainWindow : Window
         {
             RECT video;
             GetWindowRect(_video.Handle, &video);
-            int margin = Scale(ControlBar.MarginDip);
-            int width = Math.Min(video.right - video.left - 2 * margin, Scale(ControlBar.MaximumWidthDip));
             int height = Scale(ControlBar.HeightDip);
-            _bar.SetBounds(video.left + (video.right - video.left - width) / 2, video.bottom - margin - height, width, height);
+            _bar.SetBounds(video.left, video.bottom - height, video.right - video.left, height);
             RECT client;
             GetClientRect(Handle, &client);
             POINT origin = default;

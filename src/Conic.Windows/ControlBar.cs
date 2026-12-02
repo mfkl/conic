@@ -8,22 +8,18 @@ using TerraFX.Interop.Windows;
 namespace Conic.Windows;
 
 /// <summary>
-/// The control bar floating over the video, drawn by Conic with Direct2D:
-/// the seek bar and times, the transport buttons in Conic's icons, the
-/// volume, the queue and full screen. It runs the shared commands and reads
-/// the shared player view model, as the native controls do.
+/// The control bar over the bottom of the video, drawn by Conic with
+/// Direct2D on a shade that darkens downwards: the times over a seek bar
+/// that spans the video, the tracks and adjustments, the transport with a
+/// large play button, the volume and full screen. It runs the shared
+/// commands and reads the shared player view model, as the native controls do.
 /// </summary>
 internal sealed unsafe class ControlBar : LayeredWindow, IAccessibleChrome
 {
-    public const int HeightDip = 96;
-    public const int MaximumWidthDip = 760;
-    public const int MarginDip = 16;
+    public const int HeightDip = 128;
 
-    private static readonly DXGI_RGBA Background = Direct2D.Color(24, 24, 24, 0.84f);
-    private static readonly DXGI_RGBA Border = Direct2D.Color(255, 255, 255, 0.08f);
     private static readonly DXGI_RGBA Foreground = Direct2D.Color(255, 255, 255);
     private static readonly DXGI_RGBA Dimmed = Direct2D.Color(255, 255, 255, 0.38f);
-    private static readonly DXGI_RGBA Secondary = Direct2D.Color(255, 255, 255, 0.72f);
     private static readonly DXGI_RGBA Track = Direct2D.Color(255, 255, 255, 0.26f);
     // VLC's orange.
     private static readonly DXGI_RGBA Accent = Direct2D.Color(255, 136, 0);
@@ -51,29 +47,50 @@ internal sealed unsafe class ControlBar : LayeredWindow, IAccessibleChrome
 
     private enum HitKind { Button, Seek, Volume }
 
-    private readonly record struct Hit(D2D_RECT_F Bounds, HitKind Kind, PlayerCommandId Command = default);
+    private readonly record struct Hit(D2D_RECT_F Bounds, HitKind Kind, PlayerCommandId Command = default, string? Parameter = null);
 
     protected override void OnRender(ID2D1RenderTarget* target, float width, float height)
     {
         float s = Scale;
         _hits.Clear();
         using Brushes brushes = new(target);
+        FillShade(target, width, height);
 
-        D2D1_ROUNDED_RECT panel = new() { rect = new D2D_RECT_F(0.5f, 0.5f, width - 0.5f, height - 0.5f), radiusX = 12 * s, radiusY = 12 * s };
-        target->FillRoundedRectangle(&panel, brushes.Get(Background));
-        target->DrawRoundedRectangle(&panel, brushes.Get(Border), 1, null);
+        float pad = 24 * s;
+        // The times, then the seek bar from edge to edge.
+        float timeTop = 20 * s, timeHeight = 20 * s, timeWidth = 80 * s, seekMiddle = 54 * s;
+        DrawTime(target, brushes, _player.ElapsedText, new D2D_RECT_F(pad, timeTop, pad + timeWidth, timeTop + timeHeight), DWRITE_TEXT_ALIGNMENT.DWRITE_TEXT_ALIGNMENT_LEADING);
+        DrawTime(target, brushes, _player.DurationText, new D2D_RECT_F(width - pad - timeWidth, timeTop, width - pad, timeTop + timeHeight), DWRITE_TEXT_ALIGNMENT.DWRITE_TEXT_ALIGNMENT_TRAILING);
+        _seekTrack = new D2D_RECT_F(0, seekMiddle - 2 * s, width, seekMiddle + 2 * s);
+        DrawTrack(target, brushes, _seekTrack, _player.CanSeek ? _player.Position : 0, _player.CanSeek, _drag == DragKind.Seek || IsHovered(HitKind.Seek), knobAlways: false);
+        _hits.Add(new(new D2D_RECT_F(0, seekMiddle - 10 * s, width, seekMiddle + 10 * s), HitKind.Seek));
 
-        float pad = 16 * s;
-        // Row 1: elapsed, seek bar, duration.
-        float timeWidth = 56 * s, rowTop = 12 * s, rowHeight = 24 * s, rowMiddle = rowTop + rowHeight / 2;
-        DrawTime(target, brushes, _player.ElapsedText, new D2D_RECT_F(pad, rowTop, pad + timeWidth, rowTop + rowHeight), DWRITE_TEXT_ALIGNMENT.DWRITE_TEXT_ALIGNMENT_LEADING);
-        DrawTime(target, brushes, _player.DurationText, new D2D_RECT_F(width - pad - timeWidth, rowTop, width - pad, rowTop + rowHeight), DWRITE_TEXT_ALIGNMENT.DWRITE_TEXT_ALIGNMENT_TRAILING);
-        _seekTrack = new D2D_RECT_F(pad + timeWidth + 8 * s, rowMiddle - 2 * s, width - pad - timeWidth - 8 * s, rowMiddle + 2 * s);
-        DrawTrack(target, brushes, _seekTrack, _player.CanSeek ? _player.Position : 0, _player.CanSeek, _drag == DragKind.Seek || IsHovered(HitKind.Seek));
-        _hits.Add(new(new D2D_RECT_F(_seekTrack.left - 6 * s, rowTop, _seekTrack.right + 6 * s, rowTop + rowHeight), HitKind.Seek));
+        // Tracks and adjustments on the left, the transport in the middle, volume and full screen on the right.
+        float middle = 96 * s, button = 40 * s, icon = 22 * s, left = pad - 8 * s;
+        DrawButton(target, brushes, "Subtitles", PlayerCommandId.ToggleMediaControls, left, middle, button, icon, "Subtitles");
+        DrawButton(target, brushes, "Preferences", PlayerCommandId.ToggleMediaControls, left + button + 8 * s, middle, button, icon, "Video");
 
-        // Row 2: volume on the left, transport in the middle, queue and full screen on the right.
-        float rowTwoMiddle = 64 * s, button = 36 * s;
+        // When narrow, the volume slider goes first, then the 10-second skips.
+        float play = 52 * s, gap = 8 * s, center = width / 2, slider = 100 * s;
+        float transport = play / 2 + gap + button, skip = gap + button, leftEnd = left + 2 * button + 8 * s;
+        float fullscreen = width - pad + 8 * s - button;
+        bool withSlider = center + transport + skip + gap <= fullscreen - 16 * s - slider - 6 * s - button;
+        float mute = withSlider ? fullscreen - 16 * s - slider - 6 * s - button : fullscreen - button;
+        bool withSkips = center - transport - skip - gap >= leftEnd && center + transport + skip + gap <= mute;
+        if (withSkips) DrawButton(target, brushes, "Backward10Sec", PlayerCommandId.SkipBackward, center - transport - skip, middle, button, icon);
+        DrawButton(target, brushes, "Previous", PlayerCommandId.QueuePrevious, center - transport, middle, button, icon);
+        DrawPlay(target, brushes, center - play / 2, middle, play);
+        DrawButton(target, brushes, "Next", PlayerCommandId.QueueNext, center + play / 2 + gap, middle, button, icon);
+        if (withSkips) DrawButton(target, brushes, "Forward10Sec", PlayerCommandId.SkipForward, center + transport + gap, middle, button, icon);
+
+        DrawButton(target, brushes, _player.IsFullscreen ? "FullscreenExit" : "Fullscreen", PlayerCommandId.ToggleFullscreen, fullscreen, middle, button, icon);
+        if (withSlider)
+        {
+            _volumeTrack = new D2D_RECT_F(fullscreen - 16 * s - slider, middle - 2 * s, fullscreen - 16 * s, middle + 2 * s);
+            double volume = _player.MaximumVolume > 0 ? _player.Volume / _player.MaximumVolume : 0;
+            DrawTrack(target, brushes, _volumeTrack, _player.IsMuted ? 0 : volume, enabled: true, _drag == DragKind.Volume || IsHovered(HitKind.Volume), knobAlways: true);
+            _hits.Add(new(new D2D_RECT_F(_volumeTrack.left - 6 * s, middle - 12 * s, _volumeTrack.right + 6 * s, middle + 12 * s), HitKind.Volume));
+        }
         string volumeIcon = VolumeLevels.For(_player.IsMuted, _player.Volume) switch
         {
             VolumeLevel.Mute => "VolumeMute",
@@ -81,19 +98,7 @@ internal sealed unsafe class ControlBar : LayeredWindow, IAccessibleChrome
             VolumeLevel.Medium => "VolumeMedium",
             _ => "VolumeHigh",
         };
-        DrawButton(target, brushes, volumeIcon, PlayerCommandId.ToggleMute, pad, rowTwoMiddle, button, 22 * s);
-        _volumeTrack = new D2D_RECT_F(pad + button + 6 * s, rowTwoMiddle - 2 * s, pad + button + 6 * s + 88 * s, rowTwoMiddle + 2 * s);
-        double volume = _player.MaximumVolume > 0 ? _player.Volume / _player.MaximumVolume : 0;
-        DrawTrack(target, brushes, _volumeTrack, _player.IsMuted ? 0 : volume, enabled: true, _drag == DragKind.Volume || IsHovered(HitKind.Volume));
-        _hits.Add(new(new D2D_RECT_F(_volumeTrack.left - 6 * s, rowTwoMiddle - 12 * s, _volumeTrack.right + 6 * s, rowTwoMiddle + 12 * s), HitKind.Volume));
-
-        float play = 44 * s, gap = 12 * s, middle = width / 2;
-        DrawButton(target, brushes, "Backward10Sec", PlayerCommandId.SkipBackward, middle - play / 2 - gap - button, rowTwoMiddle, button, 24 * s);
-        DrawButton(target, brushes, _player.IsPlaying ? "Pause" : "Play", PlayerCommandId.TogglePause, middle - play / 2, rowTwoMiddle, play, 30 * s);
-        DrawButton(target, brushes, "Forward10Sec", PlayerCommandId.SkipForward, middle + play / 2 + gap, rowTwoMiddle, button, 24 * s);
-
-        DrawButton(target, brushes, "Queue", PlayerCommandId.ToggleQueue, width - pad - 2 * button - 4 * s, rowTwoMiddle, button, 22 * s);
-        DrawButton(target, brushes, "Fullscreen", PlayerCommandId.ToggleFullscreen, width - pad - button, rowTwoMiddle, button, 22 * s);
+        DrawButton(target, brushes, volumeIcon, PlayerCommandId.ToggleMute, mute, middle, button, icon);
         PublishElements();
     }
 
@@ -107,8 +112,10 @@ internal sealed unsafe class ControlBar : LayeredWindow, IAccessibleChrome
 
     public void Invoke(string id)
     {
-        if (Enum.TryParse(id, out PlayerCommandId command) && _player.Registry.CanExecute(command))
-            _player.Registry.Execute(command);
+        string[] parts = id.Split(':', 2);
+        string? parameter = parts.Length > 1 ? parts[1] : null;
+        if (Enum.TryParse(parts[0], out PlayerCommandId command) && _player.Registry.CanExecute(command, parameter))
+            _player.Registry.Execute(command, parameter);
     }
 
     public void SetValue(string id, double value)
@@ -135,19 +142,21 @@ internal sealed unsafe class ControlBar : LayeredWindow, IAccessibleChrome
             {
                 HitKind.Seek => new("seek", "Seek", AccessibleRole.Slider, bounds, _player.CanSeek, Math.Round(_player.Position * 100, 1), 100),
                 HitKind.Volume => new("volume", "Volume", AccessibleRole.Slider, bounds, true, Math.Round(_player.Volume), _player.MaximumVolume),
-                _ => new(hit.Command.ToString(), ButtonName(hit.Command), AccessibleRole.Button, bounds, _player.Registry.CanExecute(hit.Command)),
+                _ => new(hit.Parameter is null ? hit.Command.ToString() : $"{hit.Command}:{hit.Parameter}", ButtonName(hit.Command, hit.Parameter), AccessibleRole.Button, bounds, _player.Registry.CanExecute(hit.Command, hit.Parameter)),
             });
         }
         Volatile.Write(ref _elements, elements);
     }
 
-    private string ButtonName(PlayerCommandId command) => command switch
+    private string ButtonName(PlayerCommandId command, string? parameter) => command switch
     {
         PlayerCommandId.ToggleMute => _player.IsMuted ? "Unmute" : "Mute",
         PlayerCommandId.TogglePause => _player.IsPlaying ? "Pause" : "Play",
         PlayerCommandId.SkipBackward => _player.SkipBackwardMenuText,
         PlayerCommandId.SkipForward => _player.SkipForwardMenuText,
-        PlayerCommandId.ToggleQueue => "Playback queue",
+        PlayerCommandId.QueuePrevious => "Previous",
+        PlayerCommandId.QueueNext => "Next",
+        PlayerCommandId.ToggleMediaControls => parameter == "Video" ? "Video adjustments" : "Tracks",
         PlayerCommandId.ToggleFullscreen => "Full screen",
         _ => command.ToString(),
     };
@@ -200,9 +209,9 @@ internal sealed unsafe class ControlBar : LayeredWindow, IAccessibleChrome
         int index = HitAt(x, y);
         if (_pressed >= 0 && index == _pressed && _hits[index].Kind == HitKind.Button)
         {
-            PlayerCommandId command = _hits[index].Command;
-            if (_player.Registry.CanExecute(command))
-                _player.Registry.Execute(command);
+            Hit hit = _hits[index];
+            if (_player.Registry.CanExecute(hit.Command, hit.Parameter))
+                _player.Registry.Execute(hit.Command, hit.Parameter);
         }
         _pressed = -1;
         Invalidate();
@@ -239,12 +248,45 @@ internal sealed unsafe class ControlBar : LayeredWindow, IAccessibleChrome
         return -1;
     }
 
-    private void DrawButton(ID2D1RenderTarget* target, Brushes brushes, string icon, PlayerCommandId command, float left, float middle, float size, float iconSize)
+    // Clear at the top, dark at the bottom, so the controls read over any picture.
+    private static void FillShade(ID2D1RenderTarget* target, float width, float height)
+    {
+        D2D1_GRADIENT_STOP* stops = stackalloc D2D1_GRADIENT_STOP[2];
+        stops[0] = new D2D1_GRADIENT_STOP { position = 0, color = Direct2D.Color(0, 0, 0, 0) };
+        stops[1] = new D2D1_GRADIENT_STOP { position = 1, color = Direct2D.Color(0, 0, 0, 0.8f) };
+        ID2D1GradientStopCollection* collection;
+        target->CreateGradientStopCollection(stops, 2, D2D1_GAMMA.D2D1_GAMMA_2_2, D2D1_EXTEND_MODE.D2D1_EXTEND_MODE_CLAMP, &collection);
+        D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES line = new() { startPoint = new(0, 0), endPoint = new(0, height) };
+        ID2D1LinearGradientBrush* shade;
+        target->CreateLinearGradientBrush(&line, null, collection, &shade);
+        D2D_RECT_F all = new(0, 0, width, height);
+        target->FillRectangle(&all, (ID2D1Brush*)shade);
+        shade->Release();
+        collection->Release();
+    }
+
+    // White with an orange ring and a dark icon.
+    private void DrawPlay(ID2D1RenderTarget* target, Brushes brushes, float left, float middle, float size)
+    {
+        PlayerCommandId command = PlayerCommandId.TogglePause;
+        int index = _hits.Count;
+        _hits.Add(new(new D2D_RECT_F(left, middle - size / 2, left + size, middle + size / 2), HitKind.Button, command));
+        bool enabled = _player.Registry.CanExecute(command);
+        float ring = 3 * Scale, radius = size / 2 - ring / 2;
+        D2D1_ELLIPSE circle = new() { point = new(left + size / 2, middle), radiusX = radius, radiusY = radius };
+        target->FillEllipse(&circle, brushes.Get(enabled && index == _hover ? Direct2D.Color(0xE6, 0xE6, 0xE6) : Foreground));
+        target->DrawEllipse(&circle, brushes.Get(enabled ? Accent : Dimmed), ring, null);
+        float icon = 26 * Scale;
+        D2D_RECT_F bounds = new(left + (size - icon) / 2, middle - icon / 2, left + (size + icon) / 2, middle + icon / 2);
+        Direct2D.DrawIcon(target, PlayerIcons.Get(_player.IsPlaying ? "Pause" : "Play"), bounds, brushes.Get(Direct2D.Color(0, 0, 0, enabled ? 1 : 0.4f)));
+    }
+
+    private void DrawButton(ID2D1RenderTarget* target, Brushes brushes, string icon, PlayerCommandId command, float left, float middle, float size, float iconSize, string? parameter = null)
     {
         D2D_RECT_F bounds = new(left, middle - size / 2, left + size, middle + size / 2);
         int index = _hits.Count;
-        _hits.Add(new(bounds, HitKind.Button, command));
-        bool enabled = _player.Registry.CanExecute(command);
+        _hits.Add(new(bounds, HitKind.Button, command, parameter));
+        bool enabled = _player.Registry.CanExecute(command, parameter);
         if (enabled && index == _hover)
         {
             D2D1_ELLIPSE circle = new() { point = new((bounds.left + bounds.right) / 2, middle), radiusX = size / 2, radiusY = size / 2 };
@@ -255,7 +297,7 @@ internal sealed unsafe class ControlBar : LayeredWindow, IAccessibleChrome
         Direct2D.DrawIcon(target, PlayerIcons.Get(icon), iconBounds, brushes.Get(enabled ? Foreground : Dimmed));
     }
 
-    private void DrawTrack(ID2D1RenderTarget* target, Brushes brushes, D2D_RECT_F track, double value, bool enabled, bool active)
+    private void DrawTrack(ID2D1RenderTarget* target, Brushes brushes, D2D_RECT_F track, double value, bool enabled, bool active, bool knobAlways)
     {
         float radius = (track.bottom - track.top) / 2;
         D2D1_ROUNDED_RECT whole = new() { rect = track, radiusX = radius, radiusY = radius };
@@ -264,6 +306,7 @@ internal sealed unsafe class ControlBar : LayeredWindow, IAccessibleChrome
         float x = track.left + (float)Math.Clamp(value, 0, 1) * (track.right - track.left);
         D2D1_ROUNDED_RECT played = new() { rect = new D2D_RECT_F(track.left, track.top, x, track.bottom), radiusX = radius, radiusY = radius };
         target->FillRoundedRectangle(&played, brushes.Get(Accent));
+        if (!active && !knobAlways) return;
         float thumb = (active ? 7 : 5) * Scale;
         D2D1_ELLIPSE knob = new() { point = new(x, (track.top + track.bottom) / 2), radiusX = thumb, radiusY = thumb };
         target->FillEllipse(&knob, brushes.Get(Foreground));
@@ -274,7 +317,7 @@ internal sealed unsafe class ControlBar : LayeredWindow, IAccessibleChrome
         IDWriteTextFormat* format = TimeFormat();
         format->SetTextAlignment(alignment);
         fixed (char* characters = text)
-            target->DrawText(characters, (uint)text.Length, format, &bounds, brushes.Get(Secondary), D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE.DWRITE_MEASURING_MODE_NATURAL);
+            target->DrawText(characters, (uint)text.Length, format, &bounds, brushes.Get(Foreground), D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE.DWRITE_MEASURING_MODE_NATURAL);
     }
 
     private IDWriteTextFormat* TimeFormat()

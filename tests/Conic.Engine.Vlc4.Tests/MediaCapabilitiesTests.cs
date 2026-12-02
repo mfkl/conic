@@ -37,6 +37,49 @@ public sealed class MediaCapabilitiesTests
         Wait(engine, state => state.Chapters[1].IsSelected);
     }
 
+    [SkippableFact]
+    public void ReadsTheStreamsInformation()
+    {
+        string media = PlaybackTests.RequirePrerequisites();
+        using Vlc4Engine engine = new(Headless);
+        engine.Open(media);
+        Wait(engine, state => state.Status == MediaCapabilityLoadState.Ready);
+
+        engine.RefreshMediaInformation();
+        Until(() => engine.MediaInformation.Status == MediaInformationLoadState.Ready, () => engine.MediaInformation.Summary);
+        MediaInformationState information = engine.MediaInformation;
+        Assert.Equal("engine-smoke.mkv", information.Name);
+        Assert.Equal(4, information.Streams.Count);
+        Assert.Contains(information.Streams, stream => stream.Fields.TryGetValue("Codec", out string? codec) && codec.Contains("H264", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [SkippableFact]
+    public void ChangesAspectRatioAndZoom()
+    {
+        string media = PlaybackTests.RequirePrerequisites();
+        using Vlc4Engine engine = new(Headless);
+        engine.Open(media);
+        Until(() => engine.VideoAdjustments.Available, () => "no video output");
+        Assert.Equal("fit", engine.VideoAdjustments.Zoom);
+
+        engine.SetVideoAdjustment(engine.VideoAdjustments, "aspect-ratio", "4:3");
+        Until(() => engine.VideoAdjustments.Aspect == "4:3", () => engine.VideoAdjustments.ToString());
+        engine.SetVideoAdjustment(engine.VideoAdjustments, "zoom", "2");
+        Until(() => engine.VideoAdjustments.Zoom == "2", () => engine.VideoAdjustments.ToString());
+        engine.SetVideoAdjustment(engine.VideoAdjustments, "zoom", "fit");
+        Until(() => engine.VideoAdjustments.Zoom == "fit", () => engine.VideoAdjustments.ToString());
+    }
+
+    private static void Until(Func<bool> condition, Func<string> describe)
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(15);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException($"Not reached; last: {describe()}");
+            System.Threading.Thread.Sleep(50);
+        }
+    }
+
     private static void Wait(Vlc4Engine engine, Func<MediaCapabilitiesState, bool> condition)
     {
         DateTime deadline = DateTime.UtcNow.AddSeconds(15);

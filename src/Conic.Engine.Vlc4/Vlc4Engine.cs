@@ -352,6 +352,7 @@ public sealed unsafe partial class Vlc4Engine : IMediaEngine, IPlayerTransport, 
         int capabilities;
         float rate;
         ulong currentId;
+        bool video;
         core.Lock();
         try
         {
@@ -366,9 +367,12 @@ public sealed unsafe partial class Vlc4Engine : IMediaEngine, IPlayerTransport, 
             currentId = playing >= 0 && (nuint)playing < VlcPlaylist.Count(core.Playlist)
                 ? VlcPlaylistItem.GetId(VlcPlaylist.Get(core.Playlist, (nuint)playing))
                 : 0;
-            ReadCapabilities(core, currentId, state is PlayerState.Playing or PlayerState.Paused);
+            bool active = state is PlayerState.Playing or PlayerState.Paused;
+            ReadCapabilities(core, currentId, active);
+            video = active && VlcPlayer.GetTrackCount(core.Player, EsFormatCategory.VideoEs) > 0;
         }
         finally { core.Unlock(); }
+        ReadVideoAdjustments(core, video);
         float volume = VlcPlayerAout.GetVolume(core.Player);
         int muted = VlcPlayerAout.IsMuted(core.Player);
 

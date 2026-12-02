@@ -29,6 +29,7 @@ internal sealed unsafe class MainWindow : Window
     private readonly TitleBar _titleBar;
     private readonly Taskbar _taskbar;
     private readonly DisplayRequest _display = new();
+    private bool _hadVideo;
     // Home's sections, beside its content.
     private readonly HomeNav _nav;
     private bool _sidebarOpen = true;
@@ -559,9 +560,23 @@ internal sealed unsafe class MainWindow : Window
         _titleBar.Update();
         _taskbar.Update();
         _display.Hold(_settings.Current.StopScreensaver && _player.IsPlaying && _player.VideoAdjustments.Available);
+        StartFullscreenIfWanted();
         RefreshDrawer();
         ShowBarIfWanted();
         _bar.Invalidate();
+    }
+
+    // Settings › Video › Start videos in fullscreen: when a video output appears.
+    private void StartFullscreenIfWanted()
+    {
+        bool video = _player.VideoAdjustments.Available;
+        if (video == _hadVideo) return;
+        _hadVideo = video;
+        if (video && _settings.Current.StartFullscreen && !_fullscreen && !_player.IsHomeOpen)
+            UiThread.Instance.Post(() =>
+            {
+                if (!_fullscreen) ToggleFullscreen();
+            });
     }
 
     /// <summary>Home's sections as groups, or the chosen section's cards; each card's thumbnail asked from the shell.</summary>

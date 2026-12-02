@@ -36,6 +36,11 @@ internal sealed unsafe class MainWindow : Window
     // Home: Continue watching, Recent and Favorites as groups of thumbnails, or one section's.
     private readonly IconList _home;
     private readonly Label _homeEmpty;
+    // Nothing opened yet: the cone and the two ways in.
+    private readonly Button _openFile;
+    private readonly Button _openFolder;
+    private RECT _cone;
+    private bool _welcome;
     private readonly ShellThumbnails _thumbnails = new();
     private List<HomeMediaItem> _homeItems = [];
     private int _homeVersion;
@@ -88,6 +93,10 @@ internal sealed unsafe class MainWindow : Window
         foreach (IReadOnlyList<HomeMediaItem> section in new[] { _player.HomeContinueItems, _player.HomeRecentItems, _player.HomeFavoriteItems, _player.HomeItems })
             ((System.Collections.Specialized.INotifyCollectionChanged)section).CollectionChanged += (_, _) => _homeDirty = true;
         _homeEmpty = new Label(this, wrap: true) { IsSecondaryText = true, IsVisible = false };
+        _openFile = new Button(this, "Open File", style: ButtonStyle.Accent) { IsVisible = false };
+        _openFile.Click += () => _player.Registry.Execute(PlayerCommandId.OpenMedia);
+        _openFolder = new Button(this, "Open Folder", style: ButtonStyle.Accent) { IsVisible = false };
+        _openFolder.Click += () => _player.Registry.Execute(PlayerCommandId.OpenFolder);
         _bar = new ControlBar(this, _player);
 
         _drawer = new Drawer(this, _player) { IsVisible = false };
@@ -139,6 +148,7 @@ internal sealed unsafe class MainWindow : Window
                 GetClientRect(Handle, &client);
                 _titleBar.Paint(context, client.right);
                 _nav.Paint(context);
+                if (_welcome) AppIcon.Draw(context, _cone);
                 EndPaint(Handle, &paint);
                 return 0;
             case WM.WM_ERASEBKGND:
@@ -190,6 +200,12 @@ internal sealed unsafe class MainWindow : Window
         width -= panel;
         _home.SetBounds(nav + margin, top + margin, width - nav - 2 * margin, height - 2 * margin);
         _homeEmpty.SetBounds(nav + 2 * margin, top + 2 * margin, width - nav - 4 * margin, Scale(60));
+        // The cone over the two buttons, in the middle of the content.
+        int cone = Scale(96), button = Scale(112), buttonHeight = Scale(32), gap = Scale(24);
+        int middle = nav + (width - nav) / 2, coneTop = top + (height - cone - Scale(32) - buttonHeight) / 2;
+        _cone = new RECT { left = middle - cone / 2, top = coneTop, right = middle + cone / 2, bottom = coneTop + cone };
+        _openFile.SetBounds(middle - gap / 2 - button, _cone.bottom + Scale(32), button, buttonHeight);
+        _openFolder.SetBounds(middle + gap / 2, _cone.bottom + Scale(32), button, buttonHeight);
         if (_player.ShowMiniPlayer)
         {
             // The mini player: the video itself, small in the corner of Home.
@@ -481,19 +497,21 @@ internal sealed unsafe class MainWindow : Window
         // Home, or the player; on Home, media that plays shows as the mini player.
         bool home = _player.IsHomeOpen || !_player.HasPlayableMedia;
         bool video = _player.HasPlayableMedia;
-        bool nav = home && _sidebarOpen;
-        if (_home.IsVisible != home || _video.IsVisible != video || _miniPlayer != _player.ShowMiniPlayer || _nav.IsShown != nav)
+        bool nav = home && _sidebarOpen, welcome = home && _player.ShowHomeWelcome;
+        if (_home.IsVisible != (home && !welcome) || _video.IsVisible != video || _miniPlayer != _player.ShowMiniPlayer || _nav.IsShown != nav || _welcome != welcome)
         {
-            _home.IsVisible = home;
+            _home.IsVisible = home && !welcome;
             _video.IsVisible = video;
             _miniPlayer = _player.ShowMiniPlayer;
             _nav.IsShown = nav;
+            _welcome = welcome;
+            _openFile.IsVisible = _openFolder.IsVisible = welcome;
             Relayout();
             InvalidateRect(Handle, null, true);
         }
         if (_homeDirty && home)
             RefreshHome();
-        _homeEmpty.IsVisible = home && !_player.HomeHasItems;
+        _homeEmpty.IsVisible = home && !welcome && !_player.HomeHasItems;
         if (_homeEmpty.Text != _player.HomeEmptyMessage) _homeEmpty.Text = _player.HomeEmptyMessage;
         _titleBar.IsSidebarOpen = _sidebarOpen;
         _nav.Update();

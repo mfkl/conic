@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using TerraFX.Interop.DirectX;
 using TerraFX.Interop.Windows;
 using static TerraFX.Interop.Windows.Windows;
 using static Conic.Win32.Constants;
@@ -166,13 +167,28 @@ public abstract unsafe class Control
     internal virtual void OnDpiChanged(HFONT font) => SendMessageW(Handle, WM.WM_SETFONT, (WPARAM)(nint)Parent.FontFor(_fontRole), 1);
 }
 
-public sealed class Button : Control
+public enum ButtonStyle
 {
+    Standard,
+    // Filled with VLC's orange: the main action.
+    Accent,
+}
+
+public sealed unsafe class Button : Control
+{
+    private static readonly Painter s_painter = new();
+
     // A toggle stays pressed while checked: the drawer's tabs.
-    public Button(Window parent, string text, bool toggle = false)
-        : base(parent, "BUTTON", text, WS.WS_TABSTOP | (uint)(toggle ? BS.BS_CHECKBOX | BS.BS_PUSHLIKE : BS.BS_PUSHBUTTON)) => ApplyTheme(parent.IsDark);
+    public Button(Window parent, string text, bool toggle = false, ButtonStyle style = ButtonStyle.Standard)
+        : base(parent, "BUTTON", text, WS.WS_TABSTOP | (uint)(toggle ? BS.BS_CHECKBOX | BS.BS_PUSHLIKE : BS.BS_PUSHBUTTON))
+    {
+        Style = style;
+        ApplyTheme(parent.IsDark);
+    }
 
     public event Action? Click;
+
+    public ButtonStyle Style { get; }
 
     public bool IsChecked
     {
@@ -182,6 +198,39 @@ public sealed class Button : Control
     internal override void OnCommand(int code)
     {
         if (code == BN.BN_CLICKED) Click?.Invoke();
+    }
+
+    // Conic draws the styled buttons; Windows keeps their focus, keys and accessibility.
+    internal override LRESULT OnNotify(NMHDR* header)
+    {
+        if (Style == ButtonStyle.Standard || header->code != NM.NM_CUSTOMDRAW) return 0;
+        NMCUSTOMDRAW* draw = (NMCUSTOMDRAW*)header;
+        if (draw->dwDrawStage != CDDS.CDDS_PREPAINT) return 0; // CDRF_DODEFAULT
+        uint state = draw->uItemState;
+        float radius = Parent.Scale(4);
+        ID2D1RenderTarget* target = s_painter.Begin(draw->hdc, draw->rc);
+        COLORREF parent = Parent.IsDark ? Window.DarkBackgroundColor : GetSysColor(COLOR_WINDOW);
+        DXGI_RGBA background = Direct2D.Color(GetRValue(parent), GetGValue(parent), GetBValue(parent));
+        target->Clear(&background);
+        using (Brushes brushes = new(target))
+        {
+            float width = draw->rc.right - draw->rc.left, height = draw->rc.bottom - draw->rc.top;
+            DXGI_RGBA fill = (state & CDIS.CDIS_DISABLED) != 0 ? Direct2D.Color(0x5A, 0x5A, 0x5A)
+                : (state & CDIS.CDIS_SELECTED) != 0 ? Direct2D.Color(0xD9, 0x73, 0x00)
+                : (state & CDIS.CDIS_HOT) != 0 ? Direct2D.Color(0xFF, 0x9A, 0x26)
+                : Direct2D.Color(0xFF, 0x88, 0x00);
+            D2D1_ROUNDED_RECT shape = new() { rect = new(0, 0, width, height), radiusX = radius, radiusY = radius };
+            target->FillRoundedRectangle(&shape, brushes.Get(fill));
+            if ((state & CDIS.CDIS_FOCUS) != 0 && (state & CDIS.CDIS_SHOWKEYBOARDCUES) != 0)
+            {
+                float inset = Parent.Scale(2);
+                D2D1_ROUNDED_RECT ring = new() { rect = new(inset, inset, width - inset, height - inset), radiusX = radius, radiusY = radius };
+                target->DrawRoundedRectangle(&ring, brushes.Get(Direct2D.Color(255, 255, 255)), Parent.Scale(1), null);
+            }
+            Painter.DrawText(target, Text, s_painter.Text(Parent.Scale(14), bold: true, centered: true), new D2D_RECT_F(0, 0, width, height), brushes.Get(Direct2D.Color(255, 255, 255)));
+        }
+        s_painter.End();
+        return CDRF_SKIPDEFAULT;
     }
 
     internal override void ApplyTheme(bool dark) => DarkMode.ApplyToControl(Handle);

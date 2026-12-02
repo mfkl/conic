@@ -18,8 +18,6 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
 {
     public const int HeightDip = 40;
     private static readonly DXGI_RGBA CloseHover = Direct2D.Color(0xC4, 0x2B, 0x1C);
-    private HICON _logo;
-    private int _logoSize;
     private TitlePart _hover, _pressed;
     private bool _active = true, _tracking, _trackingFrame;
     private string _state = string.Empty;
@@ -165,8 +163,7 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
                 Painter.DrawText(target, player.TitleBarText, painter.Text(window.Scale(14)), title, brushes.Get(foreground));
         }
         painter.End();
-        RECT logo = LogoBounds();
-        DrawIconEx(context, logo.left, logo.top, Logo(logo.right - logo.left), logo.right - logo.left, logo.bottom - logo.top, 0, HBRUSH.NULL, DI.DI_NORMAL);
+        AppIcon.Draw(context, LogoBounds());
     }
 
     public RECT MoreBounds()
@@ -278,14 +275,5 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
         float left = LogoBounds().right + window.Scale(12);
         float right = Parts(width)[^1].Bounds.left - window.Scale(12);
         return right > left ? new D2D_RECT_F(left, 0, right, Height) : null;
-    }
-
-    private HICON Logo(int size)
-    {
-        if (_logo != HICON.NULL && _logoSize == size) return _logo;
-        if (_logo != HICON.NULL) DestroyIcon(_logo);
-        _logo = (HICON)LoadImageW(GetModuleHandleW(null), (char*)32512, IMAGE.IMAGE_ICON, size, size, 0);
-        _logoSize = size;
-        return _logo;
     }
 }

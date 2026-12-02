@@ -7,7 +7,7 @@ namespace Conic.Win32;
 public sealed unsafe class Painter
 {
     private ID2D1DCRenderTarget* _target;
-    private readonly Dictionary<(float Size, bool Bold), nint> _formats = [];
+    private readonly Dictionary<(float Size, bool Bold, bool Centered), nint> _formats = [];
 
     public ID2D1RenderTarget* Begin(HDC context, RECT area)
     {
@@ -35,9 +35,9 @@ public sealed unsafe class Painter
     }
 
     /// <summary>Segoe UI on one line, centered vertically, cut with an ellipsis.</summary>
-    public IDWriteTextFormat* Text(float size, bool bold = false)
+    public IDWriteTextFormat* Text(float size, bool bold = false, bool centered = false)
     {
-        if (_formats.TryGetValue((size, bold), out nint cached)) return (IDWriteTextFormat*)cached;
+        if (_formats.TryGetValue((size, bold, centered), out nint cached)) return (IDWriteTextFormat*)cached;
         IDWriteTextFormat* format;
         fixed (char* family = "Segoe UI", locale = "en-us")
         {
@@ -45,13 +45,14 @@ public sealed unsafe class Painter
                 DWRITE_FONT_STYLE.DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH.DWRITE_FONT_STRETCH_NORMAL, size, locale, &format), "CreateTextFormat");
         }
         format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT.DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if (centered) format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT.DWRITE_TEXT_ALIGNMENT_CENTER);
         format->SetWordWrapping(DWRITE_WORD_WRAPPING.DWRITE_WORD_WRAPPING_NO_WRAP);
         DWRITE_TRIMMING trimming = new() { granularity = DWRITE_TRIMMING_GRANULARITY.DWRITE_TRIMMING_GRANULARITY_CHARACTER };
         IDWriteInlineObject* ellipsis;
         Direct2D.Write->CreateEllipsisTrimmingSign(format, &ellipsis);
         format->SetTrimming(&trimming, ellipsis);
         ellipsis->Release();
-        _formats[(size, bold)] = (nint)format;
+        _formats[(size, bold, centered)] = (nint)format;
         return format;
     }
 

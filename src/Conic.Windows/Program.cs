@@ -32,6 +32,12 @@ internal static unsafe class Program
 
         PlayerSettingsService settings = new(new FilePlayerSettingsStorage());
         settings.Load();
+        if (settings.Current.OneInstance)
+        {
+            // The running Conic may come to the front: this start is the user's.
+            AllowSetForegroundWindow(ASFW_ANY);
+            if (SingleInstance.TrySend([.. args.Select(Absolute)])) return 0;
+        }
         MediaHistoryService history = new(new FileMediaHistoryStorage());
         history.Load();
 
@@ -77,11 +83,23 @@ internal static unsafe class Program
         session.Attach(media);
         // Without Windows' media controls the media keys come to the window.
         if (media is null) window.MediaKeys = session.Press;
+        MainWindow main = window;
+        using SingleInstance? instance = settings.Current.OneInstance
+            ? SingleInstance.Listen(sources => ui.Post(() =>
+            {
+                main.BringToFront();
+                player.OpenCommandLine(sources);
+            }))
+            : null;
         window.Show();
         if (args.Length > 0)
             player.OpenCommandLine(args);
         return ui.Run();
     }
+
+    // The running Conic has another current folder.
+    private static string Absolute(string source) =>
+        Uri.TryCreate(source, UriKind.Absolute, out _) ? source : Path.GetFullPath(source);
 
     /// <summary>The vlc folder beside Conic.exe, else a development checkout's runtime.</summary>
     private static string? FindVlc()

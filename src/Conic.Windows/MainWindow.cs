@@ -69,6 +69,12 @@ internal sealed unsafe class MainWindow : Window
     private MessagesWindow? _messagesWindow;
     private PromptWindow? _prompt;
 
+    public void BringToFront()
+    {
+        if (IsIconic(Handle)) ShowWindow(Handle, SW.SW_RESTORE);
+        SetForegroundWindow(Handle);
+    }
+
     /// <summary>Where media keys go, when they come to the window.</summary>
     public Action<MediaSessionButton>? MediaKeys { get; set; }
 

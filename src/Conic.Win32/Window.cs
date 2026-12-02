@@ -306,7 +306,8 @@ public abstract unsafe partial class Window
                 lpfnWndProc = &WindowProcedure,
                 hInstance = GetModuleHandleW(null),
                 hCursor = LoadCursorW(HINSTANCE.NULL, IDC.IDC_ARROW),
-                hIcon = LoadIconW(GetModuleHandleW(null), (char*)1),
+                // The C# compiler stores ApplicationIcon as group 32512.
+                hIcon = LoadIconW(GetModuleHandleW(null), (char*)32512),
                 lpszClassName = className,
             };
             if (RegisterClassExW(&windowClass) == 0)

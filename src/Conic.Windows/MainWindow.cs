@@ -77,6 +77,7 @@ internal sealed unsafe class MainWindow : Window
         _drawer = new Drawer(this, _player) { IsVisible = false };
 
         _player.PropertyChanged += OnPlayerChanged;
+        _player.VideoAdjustments.PropertyChanged += OnPlayerChanged;
         _player.AboutRequested += (_, _) => ShowAbout();
         _player.JumpToTimeRequested += (_, _) => ShowJumpPrompt();
         _player.MinimalInterfaceRequested += (_, _) => ToggleMinimalInterface();

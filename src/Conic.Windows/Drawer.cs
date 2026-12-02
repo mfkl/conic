@@ -40,13 +40,27 @@ internal sealed class Drawer : Window
     private readonly Label _speedText;
     private readonly Slider _speed;
 
+    private readonly (Label Label, ComboBox Box)[] _video;
+    private readonly Button _resetVideo;
+    private object? _videoSource;
+
+    private readonly ListView _information;
+    private readonly Button _refresh;
+    private readonly Button _copy;
+    private IReadOnlyList<(string Name, string Value)> _informationRows = [];
+    private object? _informationSource;
+
     public Drawer(Window parent, PlayerPresentationViewModel player) : base(parent, 0)
     {
         _player = player;
         foreach (string tab in AllTabs)
         {
             Button button = new(this, tab == "Information" ? "Info" : tab, toggle: true);
-            button.Click += () => _player.DrawerTab = tab;
+            button.Click += () =>
+            {
+                if (tab == "Information") _player.Registry.Execute(PlayerCommandId.MediaInformation);
+                else _player.DrawerTab = tab;
+            };
             _tabs[tab] = button;
         }
         _close = new Button(this, "✕");
@@ -101,6 +115,23 @@ internal sealed class Drawer : Window
         _speedText = new Label(this);
         _speed = new Slider(this, 7);
         _speed.Changed += value => _player.PlaybackSpeed = PlayerPresentationViewModel.MinimumSliderSpeed + value * .25;
+
+        VideoAdjustmentsViewModel video = _player.VideoAdjustments;
+        _video = [(new Label(this, "Aspect ratio"), new ComboBox(this)), (new Label(this, "Crop"), new ComboBox(this)), (new Label(this, "Zoom"), new ComboBox(this))];
+        _video[0].Box.SelectionChanged += index => video.Aspect = video.Aspects.ElementAtOrDefault(index);
+        _video[1].Box.SelectionChanged += index => video.Crop = video.Crops.ElementAtOrDefault(index);
+        _video[2].Box.SelectionChanged += index => video.Zoom = video.Zooms.ElementAtOrDefault(index);
+        _resetVideo = new Button(this, "Reset");
+        _resetVideo.Click += video.Reset;
+
+        _information = new ListView(this);
+        _information.AddColumn("Name", 120);
+        _information.AddColumn("Value", 180);
+        _information.CellText = (row, column) => row < _informationRows.Count ? column == 0 ? _informationRows[row].Name : _informationRows[row].Value : string.Empty;
+        _refresh = new Button(this, "Refresh");
+        _refresh.Click += () => _player.Registry.Execute(PlayerCommandId.MediaInformation);
+        _copy = new Button(this, "Copy");
+        _copy.Click += () => _player.CopyDiagnosticsCommand.Execute(null);
         Show();
     }
 
@@ -130,6 +161,7 @@ internal sealed class Drawer : Window
             "Chapters" => _player.Chapters.Count == 0,
             "Audio" => _player.AudioTracks.Count == 0,
             "Subtitles" => _player.SubtitleTracks.Count == 0,
+            "Video" => !_player.VideoAdjustments.Available,
             _ => true,
         };
         Control[] page = Page(tab, empty);
@@ -182,9 +214,13 @@ internal sealed class Drawer : Window
                 SetText(_speedText, $"Speed {_player.PlaybackRateText}");
                 _speed.Value = (int)Math.Round((_player.PlaybackSpeed - PlayerPresentationViewModel.MinimumSliderSpeed) / .25);
                 break;
+            case "Video":
+                SetText(_title, "Video");
+                RefreshVideo();
+                break;
             default:
-                SetText(_title, tab == "Video" ? "Video" : "Media information");
-                SetText(_status, "Not available yet with VLC 4.");
+                SetText(_title, "Media information");
+                RefreshInformation();
                 break;
         }
         string layout = $"{tab} {visible.Count} {_titles.IsVisible} {_status.IsVisible}";
@@ -239,14 +275,77 @@ internal sealed class Drawer : Window
                 _speedText.SetBounds(margin, top, inner, row);
                 _speed.SetBounds(margin, top + row, inner, row);
                 break;
+            case "Video" when _player.VideoAdjustments.Available:
+                int label = Scale(100);
+                foreach ((Label name, ComboBox choices) in _video)
+                {
+                    name.SetBounds(margin, top, label, row);
+                    choices.SetBounds(margin + label + gap, top, inner - label - gap, row);
+                    top += row + gap;
+                }
+                _resetVideo.SetBounds(margin, top, Scale(96), row);
+                break;
+            case "Information":
+                int half = (inner - gap) / 2;
+                _refresh.SetBounds(margin, bottom - row, half, row);
+                _copy.SetBounds(margin + half + gap, bottom - row, inner - half - gap, row);
+                bottom -= row + gap;
+                _status.SetBounds(margin, bottom - Scale(40), inner, Scale(40));
+                _information.SetBounds(margin, top, inner, bottom - Scale(40) - gap - top);
+                _information.FitColumns();
+                break;
             default:
                 _status.SetBounds(margin, top, inner, Scale(60));
                 break;
         }
     }
 
+    private void RefreshVideo()
+    {
+        VideoAdjustmentsViewModel video = _player.VideoAdjustments;
+        SetText(_status, "Play a video to adjust its picture.");
+        if (!video.Available) return;
+        if (!ReferenceEquals(_videoSource, video.Aspects))
+        {
+            _videoSource = video.Aspects;
+            _video[0].Box.SetItems([.. video.Aspects.Select(choice => choice.Label)]);
+            _video[1].Box.SetItems([.. video.Crops.Select(choice => choice.Label)]);
+            _video[2].Box.SetItems([.. video.Zooms.Select(choice => choice.Label)]);
+        }
+        Select(_video[0].Box, video.Aspects, video.Aspect);
+        Select(_video[1].Box, video.Crops, video.Crop);
+        Select(_video[2].Box, video.Zooms, video.Zoom);
+
+        static void Select(ComboBox box, IReadOnlyList<VideoChoice> choices, VideoChoice? choice)
+        {
+            int index = choice is null ? -1 : choices.ToList().IndexOf(choice);
+            if (box.SelectedIndex != index) box.SelectedIndex = index;
+        }
+    }
+
+    // Name and metadata, then each stream under a heading row.
+    private void RefreshInformation()
+    {
+        MediaInformationState information = _player.MediaInformation;
+        SetText(_status, _player.HasCopyStatus ? $"{information.Summary} {_player.CopyStatus}" : information.Summary);
+        if (ReferenceEquals(_informationSource, information)) return;
+        _informationSource = information;
+        List<(string, string)> rows = [];
+        if (information.Name.Length > 0) rows.Add(("Name", information.Name));
+        rows.AddRange(information.MetadataFields.Select(field => (field.Name, field.Value)));
+        foreach (MediaCodecStream stream in information.Streams)
+        {
+            rows.Add((stream.Heading, string.Empty));
+            rows.AddRange(stream.Details.Select(field => ("   " + field.Name, field.Value)));
+        }
+        _informationRows = rows;
+        _information.ItemCount = rows.Count;
+        _information.Invalidate();
+    }
+
     private Control[] Pages =>
-        [QueueList, _repeat, _shuffle, _clearQueue, _titles, _choices, _status, _delayLabel, _delay, _resetDelay, _addFile, _speedText, _speed];
+        [QueueList, _repeat, _shuffle, _clearQueue, _titles, _choices, _status, _delayLabel, _delay, _resetDelay, _addFile, _speedText, _speed,
+         .. _video.SelectMany(row => new Control[] { row.Label, row.Box }), _resetVideo, _information, _refresh, _copy];
 
     // A list of choices, or the status line where it is empty.
     private Control[] Page(string tab, bool empty) => tab switch
@@ -255,7 +354,8 @@ internal sealed class Drawer : Window
         "Chapters" => _player.Titles.Count > 0 ? [_titles, empty ? _status : _choices] : [empty ? _status : _choices],
         "Audio" or "Subtitles" => [empty ? _status : _choices, _delayLabel, _delay, _resetDelay, _addFile],
         "Playback" => [_speedText, _speed],
-        _ => [_status],
+        "Video" => empty ? [_status] : [.. _video.SelectMany(row => new Control[] { row.Label, row.Box }), _resetVideo],
+        _ => [_information, _status, _refresh, _copy],
     };
 
     private void LayoutChoices(int top, int bottom, int inner, int margin)

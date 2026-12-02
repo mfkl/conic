@@ -48,6 +48,7 @@ internal sealed unsafe class MainWindow : Window
     private bool _miniPlayer;
     private readonly VideoView _video;
     private readonly ControlBar _bar;
+    private readonly TitleOverlay _overlay;
     // Docked beside the video.
     private readonly Drawer _drawer;
     private bool _drawerShown;
@@ -98,6 +99,7 @@ internal sealed unsafe class MainWindow : Window
         _openFolder = new Button(this, "Open Folder", style: ButtonStyle.Accent) { IsVisible = false };
         _openFolder.Click += () => _player.Registry.Execute(PlayerCommandId.OpenFolder);
         _bar = new ControlBar(this, _player);
+        _overlay = new TitleOverlay(this, _titleBar);
 
         _drawer = new Drawer(this, _player) { IsVisible = false };
         _library = new LibraryPanel(this, _player) { IsVisible = false };
@@ -156,7 +158,8 @@ internal sealed unsafe class MainWindow : Window
                 GetClientRect(Handle, &content);
                 content.top = _titleBar.Height;
                 content.left = _nav.Width;
-                FillRect((HDC)(nint)wParam, &content, BackgroundBrush);
+                // Black around the video, under the title overlay.
+                FillRect((HDC)(nint)wParam, &content, _titleBar.IsShown ? BackgroundBrush : (HBRUSH)GetStockObject(BLACK_BRUSH));
                 return 1;
             // Alt, F10 or Alt and a menu's letter: the ⋮ menu.
             case WM.WM_SYSCOMMAND when ((nint)wParam & 0xFFF0) == SC.SC_KEYMENU && lParam != ' ':
@@ -193,10 +196,11 @@ internal sealed unsafe class MainWindow : Window
         int margin = Scale(12), top = _titleBar.Height, nav = _nav.Width;
         height -= top;
         _nav.Top = top;
-        // The drawer or the library docks on the right; the video fills the rest.
+        // The drawer or the library docks on the right, under the title overlay; the video fills the rest.
         int panel = _drawerShown || _libraryShown ? Math.Min(Scale(360), width / 2) : 0;
-        if (_drawerShown) _drawer.SetBounds(width - panel, top, panel, height);
-        if (_libraryShown) _library.SetBounds(width - panel, top, panel, height);
+        int panelTop = _titleBar.IsShown ? top : _titleBar.FullHeight;
+        if (_drawerShown) _drawer.SetBounds(width - panel, panelTop, panel, height + top - panelTop);
+        if (_libraryShown) _library.SetBounds(width - panel, panelTop, panel, height + top - panelTop);
         width -= panel;
         _home.SetBounds(nav + margin, top + margin, width - nav - 2 * margin, height - 2 * margin);
         _homeEmpty.SetBounds(nav + 2 * margin, top + 2 * margin, width - nav - 4 * margin, Scale(60));
@@ -215,7 +219,9 @@ internal sealed unsafe class MainWindow : Window
         }
         else
         {
-            _video.SetBounds(0, top, width, height);
+            // Under the overlay the top resize border stays uncovered.
+            int border = top == 0 && _titleBar.OnResizeBorder(default) ? _titleBar.ResizeBorder : 0;
+            _video.SetBounds(0, top + border, width, height - border);
         }
         PlaceBar();
     }
@@ -342,7 +348,7 @@ internal sealed unsafe class MainWindow : Window
             MONITORINFO monitor = new() { cbSize = (uint)sizeof(MONITORINFO) };
             GetMonitorInfoW(MonitorFromWindow(Handle, MONITOR.MONITOR_DEFAULTTONEAREST), &monitor);
             _fullscreen = true;
-            _titleBar.IsShown = false;
+            _titleBar.HasWindowButtons = false;
             SetWindowLongPtrW(Handle, GWL.GWL_STYLE, _windowedStyle & ~(nint)WS.WS_OVERLAPPEDWINDOW);
             RECT area = monitor.rcMonitor;
             SetWindowPos(Handle, HWND.HWND_TOP, area.left, area.top, area.right - area.left, area.bottom - area.top,
@@ -351,15 +357,14 @@ internal sealed unsafe class MainWindow : Window
         else
         {
             _fullscreen = false;
-            _titleBar.IsShown = true;
             SetWindowLongPtrW(Handle, GWL.GWL_STYLE, _windowedStyle);
             WINDOWPLACEMENT placement = _windowedPlacement;
             SetWindowPlacement(Handle, &placement);
-            SetWindowPos(Handle, HWND.NULL, 0, 0, 0, 0,
-                SWP.SWP_NOMOVE | SWP.SWP_NOSIZE | SWP.SWP_NOZORDER | SWP.SWP_NOOWNERZORDER | SWP.SWP_FRAMECHANGED);
+            UseCustomFrame();
         }
         _chrome.SetFullscreen(_fullscreen);
         _player.IsFullscreen = _fullscreen;
+        Refresh();
         WakeChrome();
         PlaceBar();
     }
@@ -497,13 +502,14 @@ internal sealed unsafe class MainWindow : Window
         // Home, or the player; on Home, media that plays shows as the mini player.
         bool home = _player.IsHomeOpen || !_player.HasPlayableMedia;
         bool video = _player.HasPlayableMedia;
-        bool nav = home && _sidebarOpen, welcome = home && _player.ShowHomeWelcome;
-        if (_home.IsVisible != (home && !welcome) || _video.IsVisible != video || _miniPlayer != _player.ShowMiniPlayer || _nav.IsShown != nav || _welcome != welcome)
+        bool nav = home && _sidebarOpen, welcome = home && _player.ShowHomeWelcome, titleShown = home && !_fullscreen;
+        if (_home.IsVisible != (home && !welcome) || _video.IsVisible != video || _miniPlayer != _player.ShowMiniPlayer || _nav.IsShown != nav || _welcome != welcome || _titleBar.IsShown != titleShown)
         {
             _home.IsVisible = home && !welcome;
             _video.IsVisible = video;
             _miniPlayer = _player.ShowMiniPlayer;
             _nav.IsShown = nav;
+            _titleBar.IsShown = titleShown;
             _welcome = welcome;
             _openFile.IsVisible = _openFolder.IsVisible = welcome;
             Relayout();
@@ -588,7 +594,7 @@ internal sealed unsafe class MainWindow : Window
         }
         long idle = Environment.TickCount64 - _lastActivity;
         if (_chrome.IsVisible && idle >= _settings.Current.ControlTimeoutSeconds * 1000L
-            && _chrome.TryHide(seekDragging: _bar.IsDragging, menuOpen: _menuOpen, chromePointerOver: _bar.Contains(cursor), chromeFocused: false))
+            && _chrome.TryHide(seekDragging: _bar.IsDragging, menuOpen: _menuOpen, chromePointerOver: _bar.Contains(cursor) || _overlay.Contains(cursor), chromeFocused: false))
         {
             ShowBarIfWanted();
         }
@@ -610,7 +616,11 @@ internal sealed unsafe class MainWindow : Window
     }
 
     // No bar over the mini player: Home is showing.
-    private void ShowBarIfWanted() => _bar.IsVisible = _video.IsVisible && !_player.ShowMiniPlayer && !IsIconic(Handle) && _chrome.IsVisible;
+    private void ShowBarIfWanted()
+    {
+        _bar.IsVisible = _video.IsVisible && !_player.ShowMiniPlayer && !IsIconic(Handle) && _chrome.IsVisible;
+        if (_overlay is not null) _overlay.IsVisible = _bar.IsVisible && !_titleBar.IsShown;
+    }
 
     /// <summary>Puts the floating bar over the bottom of the video.</summary>
     private void PlaceBar()
@@ -625,6 +635,13 @@ internal sealed unsafe class MainWindow : Window
             int width = Math.Min(video.right - video.left - 2 * margin, Scale(ControlBar.MaximumWidthDip));
             int height = Scale(ControlBar.HeightDip);
             _bar.SetBounds(video.left + (video.right - video.left - width) / 2, video.bottom - margin - height, width, height);
+            RECT client;
+            GetClientRect(Handle, &client);
+            POINT origin = default;
+            ClientToScreen(Handle, &origin);
+            // Over a docked panel only the title bar itself, not the shade below it.
+            int shade = _drawerShown || _libraryShown ? _titleBar.FullHeight : Scale(TitleOverlay.HeightDip);
+            _overlay?.SetBounds(origin.x, origin.y, client.right, shade);
         }
         ShowBarIfWanted();
     }

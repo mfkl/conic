@@ -10,9 +10,10 @@ namespace Conic.Windows;
 internal enum TitlePart { None, Sidebar, Back, Queue, More, Minimize, Maximize, Close }
 
 /// <summary>
-/// Conic's title bar, drawn at the top of the main window's client area:
-/// the sidebar toggle on Home, back, the logo, the title, the queue, the ⋮
-/// menu and, when the window has no caption of its own, the window buttons.
+/// Conic's title bar: the sidebar toggle on Home, back, the logo, the
+/// title, the queue, the ⋮ menu and, when the window has no caption of its
+/// own, the window buttons. Drawn at the top of the main window's client
+/// area on Home, and by <see cref="TitleOverlay"/> over the video.
 /// </summary>
 internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel player, Painter painter)
 {
@@ -24,6 +25,10 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
 
     public event Action<TitlePart>? Clicked;
 
+    /// <summary>The overlay draws it: something it shows changed.</summary>
+    public event Action? Changed;
+
+    /// <summary>In the window's client area, rather than over the video.</summary>
     public bool IsShown { get; set; } = true;
 
     /// <summary>Whether the window buttons and the top resize border are Conic's.</summary>
@@ -31,10 +36,15 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
 
     public bool IsSidebarOpen { get; set; }
 
-    public int Height => IsShown ? window.Scale(HeightDip) : 0;
+    public int Height => IsShown ? FullHeight : 0;
+
+    public int FullHeight => window.Scale(HeightDip);
 
     /// <summary>The thickness of the resize border Windows would put above the caption.</summary>
     public int ResizeBorder { get; set; }
+
+    /// <summary>Whether a point of the client area is on the top resize border.</summary>
+    public bool OnResizeBorder(POINT point) => HasWindowButtons && !IsZoomed(window.Handle) && point.y < ResizeBorder;
 
     public static DXGI_RGBA Background(bool dark) => dark ? Direct2D.Color(0, 0, 0) : Direct2D.Color(0xF3, 0xF3, 0xF3);
 
@@ -49,7 +59,7 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
     /// <summary>Repaints when what it shows changed.</summary>
     public void Update()
     {
-        string state = $"{IsHome} {IsSidebarOpen} {player.Registry.CanExecute(BackCommand)} {player.TitleBarText}";
+        string state = $"{IsHome} {IsSidebarOpen} {HasWindowButtons} {player.Registry.CanExecute(BackCommand)} {player.TitleBarText}";
         if (state == _state) return;
         _state = state;
         Invalidate();
@@ -57,13 +67,13 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
 
     public LRESULT HitTest(POINT point)
     {
-        if (point.y >= Height) return HTCLIENT;
-        if (HasWindowButtons && !IsZoomed(window.Handle) && point.y < ResizeBorder)
+        if (OnResizeBorder(point))
         {
             RECT client;
             GetClientRect(window.Handle, &client);
             return point.x < ResizeBorder ? HTTOPLEFT : point.x >= client.right - ResizeBorder ? HTTOPRIGHT : HTTOP;
         }
+        if (point.y >= Height) return HTCLIENT;
         return PartAt(point) switch
         {
             TitlePart.None => HTCAPTION,
@@ -74,7 +84,7 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
         };
     }
 
-    /// <summary>The window's mouse and activation messages that concern the title bar.</summary>
+    /// <summary>The window's mouse and activation messages that concern the title bar in it.</summary>
     public LRESULT? OnMessage(uint message, WPARAM wParam, LPARAM lParam)
     {
         POINT point = new() { x = (short)LOWORD(lParam), y = (short)HIWORD(lParam) };
@@ -84,21 +94,20 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
                 _active = wParam != 0;
                 Invalidate();
                 return null;
-            case WM.WM_MOUSEMOVE:
+            case WM.WM_MOUSEMOVE when IsShown:
                 Track(ref _tracking, 0);
-                SetHover(point.y < Height ? PartAt(point) : TitlePart.None);
+                MouseMove(point);
                 return null;
             case WM.WM_MOUSELEAVE:
                 _tracking = false;
-                if (!IsWindowButton(_hover)) SetHover(TitlePart.None);
+                if (!IsWindowButton(_hover)) MouseLeave();
                 return null;
-            case WM.WM_LBUTTONDOWN when point.y < Height && PartAt(point) is not TitlePart.None and var part:
-                _pressed = part;
+            case WM.WM_LBUTTONDOWN when IsShown && point.y < Height && MouseDown(point):
                 SetCapture(window.Handle);
                 return 0;
             case WM.WM_LBUTTONUP when _pressed != TitlePart.None:
                 ReleaseCapture();
-                Release(PartAt(point));
+                MouseUp(point);
                 return 0;
             case WM.WM_NCMOUSEMOVE:
                 Track(ref _trackingFrame, TME.TME_NONCLIENT);
@@ -107,7 +116,7 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
             case WM.WM_NCMOUSELEAVE:
                 _trackingFrame = false;
                 _pressed = TitlePart.None;
-                if (IsWindowButton(_hover)) SetHover(TitlePart.None);
+                if (IsWindowButton(_hover)) MouseLeave();
                 return null;
             // Windows would draw its own buttons on these.
             case WM.WM_NCLBUTTONDOWN or WM.WM_NCLBUTTONDBLCLK when Part((int)(nint)wParam) is not TitlePart.None and var part:
@@ -120,13 +129,34 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
         return null;
     }
 
+    public void MouseMove(POINT point) => SetHover(point.y < FullHeight ? PartAt(point) : TitlePart.None);
+
+    public void MouseLeave() => SetHover(TitlePart.None);
+
+    /// <summary>Presses the part under the point; false over empty space.</summary>
+    public bool MouseDown(POINT point)
+    {
+        _pressed = PartAt(point);
+        return _pressed != TitlePart.None;
+    }
+
+    public void MouseUp(POINT point) => Release(PartAt(point));
+
     public void Paint(HDC context, int width)
     {
         if (!IsShown) return;
-        bool dark = window.IsDark;
-        DXGI_RGBA background = Background(dark), foreground = Foreground(dark, _active ? 1 : 0.6f), dimmed = Foreground(dark, 0.36f);
+        DXGI_RGBA background = Background(window.IsDark);
         ID2D1RenderTarget* target = painter.Begin(context, new RECT { right = width, bottom = Height });
         target->Clear(&background);
+        Draw(target, width, overlay: false);
+        painter.End();
+    }
+
+    /// <summary>Draws the parts; over the video they are white.</summary>
+    public void Draw(ID2D1RenderTarget* target, int width, bool overlay)
+    {
+        bool dark = window.IsDark || overlay;
+        DXGI_RGBA foreground = Foreground(dark, _active || overlay ? 1 : 0.6f), dimmed = Foreground(dark, 0.36f);
         using (Brushes brushes = new(target))
         {
             foreach ((TitlePart part, RECT bounds) in Parts(width))
@@ -162,8 +192,7 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
             if (!IsHome && TitleBounds(width) is { } title)
                 Painter.DrawText(target, player.TitleBarText, painter.Text(window.Scale(14)), title, brushes.Get(foreground));
         }
-        painter.End();
-        AppIcon.Draw(context, LogoBounds());
+        AppIcon.Draw(target, LogoBounds());
     }
 
     public RECT MoreBounds()
@@ -177,7 +206,7 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
     {
         TitlePart pressed = _pressed;
         _pressed = TitlePart.None;
-        if (part != pressed) return;
+        if (part != pressed || part == TitlePart.None) return;
         if (part != TitlePart.Back) Clicked?.Invoke(part);
         else if (player.Registry.CanExecute(BackCommand)) player.Registry.Execute(BackCommand);
     }
@@ -198,7 +227,12 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
 
     private void Invalidate()
     {
-        if (window.Handle == HWND.NULL || !IsShown) return;
+        if (window.Handle == HWND.NULL) return;
+        if (!IsShown)
+        {
+            Changed?.Invoke();
+            return;
+        }
         RECT client;
         GetClientRect(window.Handle, &client);
         client.bottom = Height;
@@ -238,7 +272,7 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
 
     private List<(TitlePart Part, RECT Bounds)> Parts(int width)
     {
-        int height = Height, button = window.Scale(40), windowButton = window.Scale(46);
+        int height = FullHeight, button = window.Scale(40), windowButton = window.Scale(46);
         List<(TitlePart, RECT)> parts = [];
         int left = window.Scale(4);
         foreach (TitlePart part in IsHome ? new[] { TitlePart.Sidebar, TitlePart.Back } : [TitlePart.Back])
@@ -264,16 +298,16 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
         return parts;
     }
 
-    private RECT LogoBounds()
+    private D2D_RECT_F LogoBounds()
     {
-        int size = window.Scale(24), left = window.Scale(4) + window.Scale(40) * (IsHome ? 2 : 1) + window.Scale(8), top = (Height - size) / 2;
-        return new RECT { left = left, top = top, right = left + size, bottom = top + size };
+        float size = window.Scale(24), left = window.Scale(4) + window.Scale(40) * (IsHome ? 2 : 1) + window.Scale(8), top = (FullHeight - size) / 2;
+        return new D2D_RECT_F(left, top, left + size, top + size);
     }
 
     private D2D_RECT_F? TitleBounds(int width)
     {
         float left = LogoBounds().right + window.Scale(12);
         float right = Parts(width)[^1].Bounds.left - window.Scale(12);
-        return right > left ? new D2D_RECT_F(left, 0, right, Height) : null;
+        return right > left ? new D2D_RECT_F(left, 0, right, FullHeight) : null;
     }
 }

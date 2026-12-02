@@ -97,6 +97,11 @@ public abstract unsafe class LayeredWindow
 
     protected virtual void OnMouseLeave() { }
 
+    protected virtual void OnMouseDoubleClick(float x, float y) => OnMouseDown(x, y);
+
+    /// <summary>Whether a point, in the window's pixels, goes to the owner below instead.</summary>
+    protected virtual bool PassesThrough(int x, int y) => false;
+
     private void Render()
     {
         if (!_visible || _width <= 0 || _height <= 0)
@@ -191,10 +196,16 @@ public abstract unsafe class LayeredWindow
                 }
                 OnMouseMove(x, y);
                 return 0;
+            case WM.WM_NCHITTEST:
+                POINT screen = new() { x = (short)LOWORD(lParam), y = (short)HIWORD(lParam) };
+                return PassesThrough(screen.x - _x, screen.y - _y) ? HTTRANSPARENT : HTCLIENT;
             case WM.WM_LBUTTONDOWN:
-            case WM.WM_LBUTTONDBLCLK:
                 SetCapture(Handle);
                 OnMouseDown(x, y);
+                return 0;
+            case WM.WM_LBUTTONDBLCLK:
+                SetCapture(Handle);
+                OnMouseDoubleClick(x, y);
                 return 0;
             case WM.WM_LBUTTONUP:
                 ReleaseCapture();

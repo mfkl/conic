@@ -60,6 +60,7 @@ internal static unsafe class Program
             settings: settings,
             history: history,
             diagnostic: text => Console.Error.WriteLine(text),
+            clipboard: new WindowsClipboard(() => window?.Handle ?? HWND.NULL),
             volumeMemory: new FileVolumeMemory(PlayerProfile.FilePath("volume.json")));
         engine.StateChanged += (_, state) => ui.Post(() => player.ApplyEngineState(state));
         player.PropertyChanged += (_, e) =>

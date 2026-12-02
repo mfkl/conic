@@ -39,6 +39,8 @@ internal sealed unsafe class MainWindow : Window
     // Docked beside the video.
     private readonly Drawer _drawer;
     private bool _drawerShown;
+    private readonly LibraryPanel _library;
+    private bool _libraryShown;
     // The bar overlays the video in a window too, so it may hide there.
     private readonly ChromeVisibilityController _chrome = new(overlaysInWindow: true);
     private POINT _lastCursor;
@@ -77,6 +79,7 @@ internal sealed unsafe class MainWindow : Window
         _bar = new ControlBar(this, _player);
 
         _drawer = new Drawer(this, _player) { IsVisible = false };
+        _library = new LibraryPanel(this, _player) { IsVisible = false };
 
         _player.PropertyChanged += OnPlayerChanged;
         _player.VideoAdjustments.PropertyChanged += OnPlayerChanged;
@@ -121,10 +124,10 @@ internal sealed unsafe class MainWindow : Window
     protected override void OnLayout(int width, int height)
     {
         int margin = Scale(12);
-        // The drawer docks on the right; the video fills the rest.
-        int panel = _drawerShown ? Math.Min(Scale(360), width / 2) : 0;
-        if (panel > 0)
-            _drawer.SetBounds(width - panel, 0, panel, height);
+        // The drawer or the library docks on the right; the video fills the rest.
+        int panel = _drawerShown || _libraryShown ? Math.Min(Scale(360), width / 2) : 0;
+        if (_drawerShown) _drawer.SetBounds(width - panel, 0, panel, height);
+        if (_libraryShown) _library.SetBounds(width - panel, 0, panel, height);
         width -= panel;
         _home.SetBounds(margin, margin, width - 2 * margin, height - 2 * margin);
         if (_player.ShowMiniPlayer)
@@ -489,15 +492,17 @@ internal sealed unsafe class MainWindow : Window
 
     private void RefreshDrawer()
     {
-        bool shown = _player.IsQueueOpen;
-        if (shown != _drawerShown)
+        bool drawer = _player.IsQueueOpen, library = _player.IsLibraryOpen && !drawer;
+        if (drawer != _drawerShown || library != _libraryShown)
         {
-            _drawerShown = shown;
-            _drawer.IsVisible = shown;
+            _drawerShown = drawer;
+            _libraryShown = library;
+            _drawer.IsVisible = drawer;
+            _library.IsVisible = library;
             Relayout();
         }
-        if (shown)
-            _drawer.Refresh();
+        if (drawer) _drawer.Refresh();
+        if (library) _library.Refresh();
     }
 
     private void ShowAbout()

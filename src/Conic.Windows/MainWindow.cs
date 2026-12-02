@@ -28,6 +28,7 @@ internal sealed unsafe class MainWindow : Window
     private readonly PlayerSettingsService _settings;
     private readonly TitleBar _titleBar;
     private readonly Taskbar _taskbar;
+    private readonly DisplayRequest _display = new();
     // Home's sections, beside its content.
     private readonly HomeNav _nav;
     private bool _sidebarOpen = true;
@@ -548,6 +549,7 @@ internal sealed unsafe class MainWindow : Window
         Title = title.Length == 0 ? "Conic" : $"{title} - Conic";
         _titleBar.Update();
         _taskbar.Update();
+        _display.Hold(_settings.Current.StopScreensaver && _player.IsPlaying && _player.VideoAdjustments.Available);
         RefreshDrawer();
         ShowBarIfWanted();
         _bar.Invalidate();

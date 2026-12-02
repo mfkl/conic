@@ -300,6 +300,8 @@ public sealed unsafe class ListView : Control
         SendMessageW(Handle, LVM.LVM_ENSUREVISIBLE, (WPARAM)(nuint)index, 0);
     }
 
+    public void EnsureVisible(int index) => SendMessageW(Handle, LVM.LVM_ENSUREVISIBLE, (WPARAM)(nuint)index, 0);
+
     /// <summary>The selected row, or -1.</summary>
     public int SelectedIndex => (int)SendMessageW(Handle, LVM.LVM_GETNEXTITEM, unchecked((nuint)(-1)), LVNI.LVNI_SELECTED);
 

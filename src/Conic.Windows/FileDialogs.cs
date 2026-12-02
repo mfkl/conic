@@ -38,26 +38,29 @@ internal sealed unsafe class FileDialogs(Func<HWND> owner) : IMediaSourcePicker,
             ? [("Subtitles", "*.srt;*.ass;*.ssa;*.vtt;*.sub")]
             : [("Audio files", "*.mp3;*.flac;*.ogg;*.opus;*.m4a;*.aac;*.wav;*.wma;*.ac3;*.dts;*.mka")]).FirstOrDefault());
 
-    public Task<string?> PickPlaylistToSaveAsync(CancellationToken cancellationToken = default)
+    public Task<string?> PickPlaylistToSaveAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(Save("playlist.m3u8", "m3u8", [("M3U8 playlist", "*.m3u8"), ("XSPF playlist", "*.xspf")]));
+
+    // The extension follows the type chosen.
+    public string? Save(string fileName, string defaultExtension, (string Name, string Spec)[] types)
     {
         IFileSaveDialog* dialog = null;
         Guid classId = FileSaveDialogClass;
         Guid interfaceId = IID.IID_IFileSaveDialog;
         if (CoCreateInstance(&classId, null, (uint)CLSCTX.CLSCTX_INPROC_SERVER, &interfaceId, (void**)&dialog) < 0)
-            return Task.FromResult<string?>(null);
-        nint[] strings = SetFileTypes((IFileDialog*)dialog, [("M3U8 playlist", "*.m3u8"), ("XSPF playlist", "*.xspf")]);
+            return null;
+        nint[] strings = SetFileTypes((IFileDialog*)dialog, types);
         try
         {
-            // The extension follows the type chosen.
-            fixed (char* name = "playlist.m3u8", extension = "m3u8")
+            fixed (char* name = fileName, extension = defaultExtension)
             {
                 dialog->SetFileName(name);
                 dialog->SetDefaultExtension(extension);
             }
             IShellItem* item = null;
             if (dialog->Show(owner()) < 0 || dialog->GetResult(&item) < 0)
-                return Task.FromResult<string?>(null);
-            try { return Task.FromResult(PathOf(item)); }
+                return null;
+            try { return PathOf(item); }
             finally { item->Release(); }
         }
         finally

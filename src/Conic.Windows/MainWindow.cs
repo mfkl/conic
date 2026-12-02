@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.ComponentModel;
 using System.Globalization;
+using Conic.Engine.Vlc4;
 using Conic.ViewModels;
 using Conic.Win32;
 using Player.Application;
@@ -47,6 +48,7 @@ internal sealed unsafe class MainWindow : Window
     private WINDOWPLACEMENT _windowedPlacement;
     private nint _windowedStyle;
     private SettingsWindow? _settingsWindow;
+    private MessagesWindow? _messagesWindow;
     private PromptWindow? _prompt;
 
     /// <summary>The window VLC draws the video into.</summary>
@@ -79,6 +81,7 @@ internal sealed unsafe class MainWindow : Window
         _player.PropertyChanged += OnPlayerChanged;
         _player.VideoAdjustments.PropertyChanged += OnPlayerChanged;
         _player.AboutRequested += (_, _) => ShowAbout();
+        _player.MessagesRequested += (_, _) => ShowMessages();
         _player.JumpToTimeRequested += (_, _) => ShowJumpPrompt();
         _player.MinimalInterfaceRequested += (_, _) => ToggleMinimalInterface();
         _player.HelpRequested += (_, _) => Process.Start(new ProcessStartInfo(HelpUri) { UseShellExecute = true });
@@ -283,6 +286,19 @@ internal sealed unsafe class MainWindow : Window
         _settingsWindow = new SettingsWindow(this, settings);
         _settingsWindow.Closed += () => _settingsWindow = null;
         _settingsWindow.Show();
+    }
+
+    public void ShowMessages()
+    {
+        if (_messagesWindow is { } open)
+        {
+            open.Activate();
+            return;
+        }
+        _messagesWindow = new MessagesWindow(new MessagesViewModel(Vlc4Log.Messages));
+        _messagesWindow.Closed += () => _messagesWindow = null;
+        _messagesWindow.CenterOn(this);
+        _messagesWindow.Show();
     }
 
     protected override void OnClosed()

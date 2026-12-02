@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Player.Application;
 using TerraFX.Interop.DirectX;
 using TerraFX.Interop.Windows;
 using static TerraFX.Interop.Windows.Windows;
@@ -172,17 +173,24 @@ public enum ButtonStyle
     Standard,
     // Filled with VLC's orange: the main action.
     Accent,
+    // Flat until hovered: the icon, or the text when there is none.
+    Flat,
+    // A part of a segmented control: the checked one is raised.
+    Segment,
 }
 
 public sealed unsafe class Button : Control
 {
     private static readonly Painter s_painter = new();
+    private bool _active;
 
     // A toggle stays pressed while checked: the drawer's tabs.
-    public Button(Window parent, string text, bool toggle = false, ButtonStyle style = ButtonStyle.Standard)
+    // An icon button keeps its text as its accessible name.
+    public Button(Window parent, string text, bool toggle = false, ButtonStyle style = ButtonStyle.Standard, string? icon = null)
         : base(parent, "BUTTON", text, WS.WS_TABSTOP | (uint)(toggle ? BS.BS_CHECKBOX | BS.BS_PUSHLIKE : BS.BS_PUSHBUTTON))
     {
         Style = style;
+        Icon = icon;
         ApplyTheme(parent.IsDark);
     }
 
@@ -190,9 +198,46 @@ public sealed unsafe class Button : Control
 
     public ButtonStyle Style { get; }
 
+    public string? Icon { get; }
+
     public bool IsChecked
     {
+        get => SendMessageW(Handle, 0xF0 /* BM_GETCHECK */, 0, 0) == 1;
         set => SendMessageW(Handle, 0xF1 /* BM_SETCHECK */, value ? 1u : 0u, 0);
+    }
+
+    /// <summary>A flat button in VLC's orange: repeat or shuffle on.</summary>
+    public bool IsActive
+    {
+        get => _active;
+        set
+        {
+            if (_active == value) return;
+            _active = value;
+            InvalidateRect(Handle, null, false);
+        }
+    }
+
+    /// <summary>Paints the rounded track that segment buttons sit in, a few pixels inside it.</summary>
+    public static void PaintSegmentTrack(Window parent, HDC context, RECT bounds)
+    {
+        if (bounds.right <= bounds.left) return;
+        ID2D1RenderTarget* target = s_painter.Begin(context, bounds);
+        DXGI_RGBA background = ParentBackground(parent);
+        target->Clear(&background);
+        float radius = parent.Scale(6);
+        D2D1_ROUNDED_RECT shape = new() { rect = new(0, 0, bounds.right - bounds.left, bounds.bottom - bounds.top), radiusX = radius, radiusY = radius };
+        using (Brushes brushes = new(target))
+            target->FillRoundedRectangle(&shape, brushes.Get(SegmentTrack(parent.IsDark)));
+        s_painter.End();
+    }
+
+    private static DXGI_RGBA SegmentTrack(bool dark) => dark ? Direct2D.Color(0x2E, 0x2E, 0x2E) : Direct2D.Color(0xE9, 0xE9, 0xE9);
+
+    private static DXGI_RGBA ParentBackground(Window parent)
+    {
+        COLORREF color = parent.IsDark ? Window.DarkBackgroundColor : GetSysColor(COLOR_WINDOW);
+        return Direct2D.Color(GetRValue(color), GetGValue(color), GetBValue(color));
     }
 
     internal override void OnCommand(int code)
@@ -207,27 +252,46 @@ public sealed unsafe class Button : Control
         NMCUSTOMDRAW* draw = (NMCUSTOMDRAW*)header;
         if (draw->dwDrawStage != CDDS.CDDS_PREPAINT) return 0; // CDRF_DODEFAULT
         uint state = draw->uItemState;
+        bool dark = Parent.IsDark, disabled = (state & CDIS.CDIS_DISABLED) != 0, pressed = (state & CDIS.CDIS_SELECTED) != 0, hot = (state & CDIS.CDIS_HOT) != 0;
+        bool checkedSegment = Style == ButtonStyle.Segment && IsChecked;
         float radius = Parent.Scale(4);
         ID2D1RenderTarget* target = s_painter.Begin(draw->hdc, draw->rc);
-        COLORREF parent = Parent.IsDark ? Window.DarkBackgroundColor : GetSysColor(COLOR_WINDOW);
-        DXGI_RGBA background = Direct2D.Color(GetRValue(parent), GetGValue(parent), GetBValue(parent));
+        DXGI_RGBA background = Style == ButtonStyle.Segment ? SegmentTrack(dark) : ParentBackground(Parent);
         target->Clear(&background);
         using (Brushes brushes = new(target))
         {
             float width = draw->rc.right - draw->rc.left, height = draw->rc.bottom - draw->rc.top;
-            DXGI_RGBA fill = (state & CDIS.CDIS_DISABLED) != 0 ? Direct2D.Color(0x5A, 0x5A, 0x5A)
-                : (state & CDIS.CDIS_SELECTED) != 0 ? Direct2D.Color(0xD9, 0x73, 0x00)
-                : (state & CDIS.CDIS_HOT) != 0 ? Direct2D.Color(0xFF, 0x9A, 0x26)
-                : Direct2D.Color(0xFF, 0x88, 0x00);
             D2D1_ROUNDED_RECT shape = new() { rect = new(0, 0, width, height), radiusX = radius, radiusY = radius };
-            target->FillRoundedRectangle(&shape, brushes.Get(fill));
+            float alpha = disabled ? 0.38f : Style == ButtonStyle.Segment && !checkedSegment && !hot ? 0.72f : 1;
+            DXGI_RGBA foreground = dark ? Direct2D.Color(255, 255, 255, alpha) : Direct2D.Color(0x1A, 0x1A, 0x1A, alpha);
+            DXGI_RGBA? fill = Style switch
+            {
+                ButtonStyle.Accent => disabled ? Direct2D.Color(0x5A, 0x5A, 0x5A) : pressed ? Direct2D.Color(0xD9, 0x73, 0x00) : hot ? Direct2D.Color(0xFF, 0x9A, 0x26) : Direct2D.Color(0xFF, 0x88, 0x00),
+                ButtonStyle.Segment when checkedSegment => dark ? Direct2D.Color(0x4A, 0x4A, 0x4A) : Direct2D.Color(255, 255, 255),
+                _ when !disabled && pressed => dark ? Direct2D.Color(255, 255, 255, 0.06f) : Direct2D.Color(0, 0, 0, 0.04f),
+                _ when !disabled && hot => dark ? Direct2D.Color(255, 255, 255, 0.1f) : Direct2D.Color(0, 0, 0, 0.06f),
+                _ => null,
+            };
+            if (fill is { } color) target->FillRoundedRectangle(&shape, brushes.Get(color));
+            if (Style == ButtonStyle.Accent) foreground = Direct2D.Color(255, 255, 255);
+            else if (IsActive && !disabled) foreground = Direct2D.Color(0xFF, 0x88, 0x00);
             if ((state & CDIS.CDIS_FOCUS) != 0 && (state & CDIS.CDIS_SHOWKEYBOARDCUES) != 0)
             {
                 float inset = Parent.Scale(2);
                 D2D1_ROUNDED_RECT ring = new() { rect = new(inset, inset, width - inset, height - inset), radiusX = radius, radiusY = radius };
-                target->DrawRoundedRectangle(&ring, brushes.Get(Direct2D.Color(255, 255, 255)), Parent.Scale(1), null);
+                target->DrawRoundedRectangle(&ring, brushes.Get(dark || Style == ButtonStyle.Accent ? Direct2D.Color(255, 255, 255) : Direct2D.Color(0, 0, 0)), Parent.Scale(1), null);
             }
-            Painter.DrawText(target, Text, s_painter.Text(Parent.Scale(14), bold: true, centered: true), new D2D_RECT_F(0, 0, width, height), brushes.Get(Direct2D.Color(255, 255, 255)));
+            if (Icon is not null)
+            {
+                float icon = Parent.Scale(20);
+                Direct2D.DrawIcon(target, PlayerIcons.Get(Icon), new D2D_RECT_F((width - icon) / 2, (height - icon) / 2, (width + icon) / 2, (height + icon) / 2), brushes.Get(foreground));
+            }
+            else
+            {
+                bool bold = Style == ButtonStyle.Accent || checkedSegment;
+                // The flat ones at the size of the native controls beside them.
+                Painter.DrawText(target, Text, s_painter.Text(Parent.Scale(Style == ButtonStyle.Accent ? 14 : 12), bold, centered: true), new D2D_RECT_F(0, 0, width, height), brushes.Get(foreground));
+            }
         }
         s_painter.End();
         return CDRF_SKIPDEFAULT;

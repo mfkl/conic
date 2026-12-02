@@ -9,7 +9,7 @@ namespace Conic.Windows;
 
 // The panel on the right: the shared drawer's tabs, three at a time
 // (PlayerPresentationViewModel.Panels).
-internal sealed class Drawer : Window
+internal sealed unsafe class Drawer : Window
 {
     private static readonly string[] AllTabs = ["Queue", "Chapters", "Audio", "Subtitles", "Playback", "Video", "Information"];
     private readonly PlayerPresentationViewModel _player;
@@ -32,6 +32,7 @@ internal sealed class Drawer : Window
     private object? _titleSource;
     private int? _shownDelay;
     private string _layout = string.Empty;
+    private RECT _tabTrack;
     private readonly Label _delayLabel;
     private readonly NumberBox _delay;
     private readonly Button _resetDelay;
@@ -55,7 +56,7 @@ internal sealed class Drawer : Window
         _player = player;
         foreach (string tab in AllTabs)
         {
-            Button button = new(this, tab == "Information" ? "Info" : tab, toggle: true);
+            Button button = new(this, tab == "Information" ? "Info" : tab, toggle: true, style: ButtonStyle.Segment);
             button.Click += () =>
             {
                 if (tab == "Information") _player.Registry.Execute(PlayerCommandId.MediaInformation);
@@ -63,7 +64,7 @@ internal sealed class Drawer : Window
             };
             _tabs[tab] = button;
         }
-        _close = new Button(this, "✕");
+        _close = new Button(this, "Close", style: ButtonStyle.Flat, icon: "Close");
         _close.Click += () => _player.IsQueueOpen = false;
         _title = new Label(this);
         _status = new Label(this, wrap: true) { IsSecondaryText = true };
@@ -81,9 +82,9 @@ internal sealed class Drawer : Window
             if (key == VK.VK_DELETE && QueueItemAt(QueueList.SelectedIndex) is { } item)
                 _player.RemoveQueueItemCommand.Execute(item.Token);
         };
-        _repeat = new Button(this, _player.RepeatLabel);
-        _shuffle = new Button(this, _player.ShuffleLabel);
-        _clearQueue = new Button(this, "Clear");
+        _repeat = new Button(this, _player.RepeatLabel, style: ButtonStyle.Flat, icon: "Repeat");
+        _shuffle = new Button(this, _player.ShuffleLabel, style: ButtonStyle.Flat, icon: "Shuffle");
+        _clearQueue = new Button(this, "Clear", style: ButtonStyle.Flat);
         _repeat.Click += () => _player.CycleRepeatCommand.Execute(null);
         _shuffle.Click += () => _player.ToggleShuffleCommand.Execute(null);
         _clearQueue.Click += () => _player.ClearQueueCommand.Execute(null);
@@ -128,9 +129,9 @@ internal sealed class Drawer : Window
         _information.AddColumn("Name", 120);
         _information.AddColumn("Value", 180);
         _information.CellText = (row, column) => row < _informationRows.Count ? column == 0 ? _informationRows[row].Name : _informationRows[row].Value : string.Empty;
-        _refresh = new Button(this, "Refresh");
+        _refresh = new Button(this, "Refresh", style: ButtonStyle.Flat, icon: "Refresh");
         _refresh.Click += () => _player.Registry.Execute(PlayerCommandId.MediaInformation);
-        _copy = new Button(this, "Copy");
+        _copy = new Button(this, "Copy", style: ButtonStyle.Flat);
         _copy.Click += () => _player.CopyDiagnosticsCommand.Execute(null);
         Show();
     }
@@ -177,6 +178,8 @@ internal sealed class Drawer : Window
                 SetText(_title, $"Queue · {_player.QueueSummaryText}");
                 SetText(_repeat, _player.RepeatLabel);
                 SetText(_shuffle, _player.ShuffleLabel);
+                _repeat.IsActive = _player.QueueState.Repeat is QueueRepeatMode.All or QueueRepeatMode.CurrentItem;
+                _shuffle.IsActive = _player.IsShuffleOn;
                 _clearQueue.IsEnabled = _player.HasQueueItems;
                 if (!ReferenceEquals(_queueItems, _player.VisibleQueueItems))
                 {
@@ -235,10 +238,13 @@ internal sealed class Drawer : Window
         int inner = width - 2 * margin;
         // The tab row, with the close button at its end.
         IReadOnlyList<string> visible = _player.VisibleDrawerTabs;
-        int closeWidth = row, tabWidth = (inner - closeWidth - gap) / Math.Max(1, visible.Count);
+        int closeWidth = row, inset = Scale(3);
+        _tabTrack = new RECT { left = margin, top = margin, right = width - margin - closeWidth - gap, bottom = margin + row };
+        int tabWidth = (_tabTrack.right - _tabTrack.left - 2 * inset) / Math.Max(1, visible.Count);
         for (int index = 0; index < visible.Count; index++)
-            _tabs[visible[index]].SetBounds(margin + index * tabWidth, margin, tabWidth - Scale(2), row);
+            _tabs[visible[index]].SetBounds(margin + inset + index * tabWidth, margin + inset, tabWidth, row - 2 * inset);
         _close.SetBounds(width - margin - closeWidth, margin, closeWidth, row);
+        InvalidateRect(Handle, null, true);
         int top = margin + row + gap;
         _title.SetBounds(margin, top, inner, row);
         top += row + gap;
@@ -247,10 +253,10 @@ internal sealed class Drawer : Window
         switch (_player.DrawerTab)
         {
             case "Queue":
-                int third = (inner - 2 * gap) / 3;
-                _repeat.SetBounds(margin, bottom - row, third, row);
-                _shuffle.SetBounds(margin + third + gap, bottom - row, third, row);
-                _clearQueue.SetBounds(margin + 2 * (third + gap), bottom - row, inner - 2 * (third + gap), row);
+                int clear = Scale(72);
+                _repeat.SetBounds(margin, bottom - row, row, row);
+                _shuffle.SetBounds(margin + row + Scale(4), bottom - row, row, row);
+                _clearQueue.SetBounds(width - margin - clear, bottom - row, clear, row);
                 QueueList.SetBounds(margin, top, inner, bottom - row - gap - top);
                 QueueList.FitColumns();
                 break;
@@ -286,9 +292,9 @@ internal sealed class Drawer : Window
                 _resetVideo.SetBounds(margin, top, Scale(96), row);
                 break;
             case "Information":
-                int half = (inner - gap) / 2;
-                _refresh.SetBounds(margin, bottom - row, half, row);
-                _copy.SetBounds(margin + half + gap, bottom - row, inner - half - gap, row);
+                int copy = Scale(72);
+                _refresh.SetBounds(margin, bottom - row, row, row);
+                _copy.SetBounds(width - margin - copy, bottom - row, copy, row);
                 bottom -= row + gap;
                 _status.SetBounds(margin, bottom - Scale(40), inner, Scale(40));
                 _information.SetBounds(margin, top, inner, bottom - Scale(40) - gap - top);
@@ -298,6 +304,16 @@ internal sealed class Drawer : Window
                 _status.SetBounds(margin, top, inner, Scale(60));
                 break;
         }
+    }
+
+    protected override LRESULT? OnMessage(uint message, WPARAM wParam, LPARAM lParam)
+    {
+        if (message != WM.WM_PAINT) return null;
+        PAINTSTRUCT paint;
+        HDC context = BeginPaint(Handle, &paint);
+        Button.PaintSegmentTrack(this, context, _tabTrack);
+        EndPaint(Handle, &paint);
+        return 0;
     }
 
     private void RefreshVideo()

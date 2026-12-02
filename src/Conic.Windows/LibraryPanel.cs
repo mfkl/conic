@@ -7,7 +7,7 @@ using static TerraFX.Interop.Windows.Windows;
 namespace Conic.Windows;
 
 // The library on the right, in place of the drawer: recent media, favorites and resume positions.
-internal sealed class LibraryPanel : Window
+internal sealed unsafe class LibraryPanel : Window
 {
     private static readonly string[] Tabs = ["Recent", "Favorites", "Resume"];
     private readonly PlayerPresentationViewModel _player;
@@ -27,17 +27,18 @@ internal sealed class LibraryPanel : Window
     private object? _shownSource;
     private bool _confirming;
     private string _layout = string.Empty;
+    private RECT _tabTrack;
 
     public LibraryPanel(Window parent, PlayerPresentationViewModel player) : base(parent, 0)
     {
         _player = player;
         foreach (string tab in Tabs)
         {
-            Button button = new(this, tab, toggle: true);
+            Button button = new(this, tab, toggle: true, style: ButtonStyle.Segment);
             button.Click += () => _player.LibraryTab = tab;
             _tabs[tab] = button;
         }
-        _close = new Button(this, "✕");
+        _close = new Button(this, "Close", style: ButtonStyle.Flat, icon: "Close");
         _close.Click += () => _player.IsLibraryOpen = false;
         _title = new Label(this);
         _favoriteCurrent = new Button(this, PlayerText.LibraryFavoriteCurrent);
@@ -52,9 +53,9 @@ internal sealed class LibraryPanel : Window
             if (key == VK.VK_DELETE) Remove();
         };
         _empty = new Label(this, wrap: true) { IsSecondaryText = true };
-        _remove = new Button(this, "Remove");
+        _remove = new Button(this, "Remove", style: ButtonStyle.Flat);
         _remove.Click += Remove;
-        _clear = new Button(this, PlayerText.LibraryClear);
+        _clear = new Button(this, PlayerText.LibraryClear, style: ButtonStyle.Flat);
         _clear.Click += () => Confirm(true);
         _prompt = new Label(this, PlayerText.LibraryClearPrompt);
         _cancel = new Button(this, PlayerText.LibraryCancel);
@@ -118,9 +119,12 @@ internal sealed class LibraryPanel : Window
     {
         int margin = Scale(12), gap = Scale(8), row = Scale(28);
         int inner = width - 2 * margin;
-        int tabWidth = (inner - row - gap) / Tabs.Length;
+        int inset = Scale(3);
+        _tabTrack = new RECT { left = margin, top = margin, right = width - margin - row - gap, bottom = margin + row };
+        int tabWidth = (_tabTrack.right - _tabTrack.left - 2 * inset) / Tabs.Length;
         for (int index = 0; index < Tabs.Length; index++)
-            _tabs[Tabs[index]].SetBounds(margin + index * tabWidth, margin, tabWidth - Scale(2), row);
+            _tabs[Tabs[index]].SetBounds(margin + inset + index * tabWidth, margin + inset, tabWidth, row - 2 * inset);
+        InvalidateRect(Handle, null, true);
         _close.SetBounds(width - margin - row, margin, row, row);
         int top = margin + row + gap;
         _title.SetBounds(margin, top, inner, row);
@@ -152,6 +156,16 @@ internal sealed class LibraryPanel : Window
         _list.SetBounds(margin, top, inner, bottom - top);
         _list.FitColumns();
         _empty.SetBounds(margin, top, inner, Scale(60));
+    }
+
+    protected override LRESULT? OnMessage(uint message, WPARAM wParam, LPARAM lParam)
+    {
+        if (message != WM.WM_PAINT) return null;
+        PAINTSTRUCT paint;
+        HDC context = BeginPaint(Handle, &paint);
+        Button.PaintSegmentTrack(this, context, _tabTrack);
+        EndPaint(Handle, &paint);
+        return 0;
     }
 
     private void Open(int index)

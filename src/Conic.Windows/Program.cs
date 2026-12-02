@@ -47,6 +47,7 @@ internal static unsafe class Program
             new FileDialogs(() => window?.Handle ?? HWND.NULL),
             openTestMedia: () => { },
             toggleFullscreen: () => window?.ToggleFullscreen(),
+            openSettings: () => window?.ShowSettings(),
             settings: settings,
             history: history,
             diagnostic: text => Console.Error.WriteLine(text),

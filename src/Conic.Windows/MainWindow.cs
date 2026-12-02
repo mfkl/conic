@@ -49,6 +49,7 @@ internal sealed unsafe class MainWindow : Window
     private bool _fullscreen;
     private WINDOWPLACEMENT _windowedPlacement;
     private nint _windowedStyle;
+    private SettingsWindow? _settingsWindow;
 
     /// <summary>The window VLC draws the video into.</summary>
     public nint VideoHandle => (nint)_video.Handle;
@@ -221,6 +222,19 @@ internal sealed unsafe class MainWindow : Window
         _player.IsFullscreen = _fullscreen;
         WakeChrome();
         PlaceBar();
+    }
+
+    public void ShowSettings()
+    {
+        if (_settingsWindow is { } open)
+        {
+            open.Activate();
+            return;
+        }
+        SettingsViewModel settings = new(_settings, _player.Registry, new WindowsSettingsPlatform());
+        _settingsWindow = new SettingsWindow(this, settings);
+        _settingsWindow.Closed += () => _settingsWindow = null;
+        _settingsWindow.Show();
     }
 
     protected override void OnClosed()

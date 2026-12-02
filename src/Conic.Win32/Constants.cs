@@ -6,6 +6,11 @@ internal static class Constants
     public const int COLOR_WINDOW = 5;
     public const int COLOR_WINDOWTEXT = 8;
 
+    public const int FW_SEMIBOLD = 600;
+
+    public const uint DLGC_WANTALLKEYS = 0x0004;
+    public const uint DLGC_WANTCHARS = 0x0080;
+
     public const uint LVS_EX_FULLROWSELECT = 0x00000020;
     public const uint LVS_EX_DOUBLEBUFFER = 0x00010000;
 

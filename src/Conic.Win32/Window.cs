@@ -15,37 +15,62 @@ namespace Conic.Win32;
 public abstract unsafe partial class Window
 {
     private const string ClassName = "ConicWindow";
+    private const uint WM_DPICHANGED_AFTERPARENT = 0x02E3;
+    private const uint WM_CTLCOLOREDIT = 0x0133, WM_CTLCOLORLISTBOX = 0x0134;
     private static bool s_registered;
     private readonly Dictionary<nint, Control> _controls = [];
+    private readonly List<Window> _panels = [];
+    private readonly Window? _parent;
     private GCHandle _self;
     private int _nextControlId = 100;
     private HBRUSH _darkBackground;
+    private HFONT _boldFont, _headingFont;
     // Layout waits for Show: the subclass creates its controls after the base constructor.
     private bool _shown;
 
-    // The background and text colors of Windows 11's dark windows.
     public static readonly COLORREF DarkBackgroundColor = RGB(0x20, 0x20, 0x20);
     public static readonly COLORREF DarkTextColor = RGB(0xFF, 0xFF, 0xFF);
+    public static readonly COLORREF DarkSecondaryTextColor = RGB(0xA0, 0xA0, 0xA0);
+    public static readonly COLORREF LightSecondaryTextColor = RGB(0x5F, 0x5F, 0x5F);
 
     protected Window(string title, int width, int height, int minimumWidth = 480, int minimumHeight = 320)
+        : this(HWND.NULL, title, width, height, minimumWidth, minimumHeight) { }
+
+    protected Window(Window owner, string title, int width, int height, int minimumWidth = 480, int minimumHeight = 320)
+        : this(owner.Handle, title, width, height, minimumWidth, minimumHeight) { }
+
+    private Window(HWND owner, string title, int width, int height, int minimumWidth, int minimumHeight)
     {
-        RegisterClass();
         MinimumWidth = minimumWidth;
         MinimumHeight = minimumHeight;
+        Create(owner, title, WS.WS_OVERLAPPEDWINDOW | WS.WS_CLIPCHILDREN, 0);
+        SetWindowPos(Handle, HWND.NULL, 0, 0, Scale(width), Scale(height), SWP.SWP_NOMOVE | SWP.SWP_NOZORDER | SWP.SWP_NOACTIVATE);
+        DarkMode.ApplyToWindow(Handle);
+    }
+
+    protected Window(Window parent, uint style)
+    {
+        _parent = parent;
+        Create(parent.Handle, string.Empty, WS.WS_CHILD | WS.WS_VISIBLE | WS.WS_CLIPCHILDREN | style, WS.WS_EX_CONTROLPARENT);
+        parent._panels.Add(this);
+        DarkMode.ApplyToControl(Handle);
+    }
+
+    private void Create(HWND parent, string title, uint style, uint extendedStyle)
+    {
+        RegisterClass();
         _self = GCHandle.Alloc(this);
         fixed (char* className = ClassName, text = title)
         {
-            CreateWindowExW(0, className, text, WS.WS_OVERLAPPEDWINDOW | WS.WS_CLIPCHILDREN,
+            CreateWindowExW(extendedStyle, className, text, style,
                 CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
-                HWND.NULL, HMENU.NULL, GetModuleHandleW(null), (void*)GCHandle.ToIntPtr(_self));
+                parent, HMENU.NULL, GetModuleHandleW(null), (void*)GCHandle.ToIntPtr(_self));
         }
         if (Handle == HWND.NULL)
             throw new InvalidOperationException("Windows could not create the window.");
         Dpi = DisplayScale.ForWindow(Handle);
-        Font = DisplayScale.CreateMessageFont(Dpi);
-        SetWindowPos(Handle, HWND.NULL, 0, 0, Scale(width), Scale(height), SWP.SWP_NOMOVE | SWP.SWP_NOZORDER | SWP.SWP_NOACTIVATE);
+        CreateFonts();
         IsDark = DarkMode.IsEnabled;
-        DarkMode.ApplyToWindow(Handle);
     }
 
     public HWND Handle { get; private set; }
@@ -56,6 +81,17 @@ public abstract unsafe partial class Window
     public HFONT Font { get; private set; }
 
     public bool IsDark { get; private set; }
+
+    public HFONT FontFor(FontRole role) => role switch
+    {
+        FontRole.Bold => _boldFont,
+        FontRole.Heading => _headingFont,
+        _ => Font,
+    };
+
+    public COLORREF TextColor(bool secondary = false) => secondary
+        ? (IsDark ? DarkSecondaryTextColor : LightSecondaryTextColor)
+        : (IsDark ? DarkTextColor : GetSysColor(COLOR_WINDOWTEXT));
 
     public int MinimumWidth { get; }
 
@@ -80,6 +116,26 @@ public abstract unsafe partial class Window
 
     public void Close() => SendMessageW(Handle, WM.WM_CLOSE, 0, 0);
 
+    public void Activate()
+    {
+        if (IsIconic(Handle)) ShowWindow(Handle, SW.SW_RESTORE);
+        SetForegroundWindow(Handle);
+    }
+
+    public void CenterOn(Window other)
+    {
+        RECT over, own;
+        GetWindowRect(other.Handle, &over);
+        GetWindowRect(Handle, &own);
+        MONITORINFO monitor = new() { cbSize = (uint)sizeof(MONITORINFO) };
+        GetMonitorInfoW(MonitorFromWindow(other.Handle, MONITOR.MONITOR_DEFAULTTONEAREST), &monitor);
+        RECT work = monitor.rcWork;
+        int width = own.right - own.left, height = own.bottom - own.top;
+        int x = Math.Clamp(over.left + (over.right - over.left - width) / 2, work.left, Math.Max(work.left, work.right - width));
+        int y = Math.Clamp(over.top + (over.bottom - over.top - height) / 2, work.top, Math.Max(work.top, work.bottom - height));
+        SetWindowPos(Handle, HWND.NULL, x, y, 0, 0, SWP.SWP_NOSIZE | SWP.SWP_NOZORDER | SWP.SWP_NOACTIVATE);
+    }
+
     /// <summary>Lays out the controls in the client area, in pixels.</summary>
     protected virtual void OnLayout(int width, int height) { }
 
@@ -99,11 +155,40 @@ public abstract unsafe partial class Window
     /// <summary>Any message before the window's own handling; return a result to stop it there.</summary>
     protected virtual LRESULT? OnMessage(uint message, WPARAM wParam, LPARAM lParam) => null;
 
+    protected internal virtual void OnControlFocused(Control control) { }
+
     internal void Add(Control control) => _controls[control.Handle] = control;
 
     internal int NextControlId() => _nextControlId++;
 
     internal void Remove(Control control) => _controls.Remove(control.Handle);
+
+    private void CreateFonts()
+    {
+        Font = DisplayScale.CreateMessageFont(Dpi);
+        _boldFont = DisplayScale.CreateMessageFont(Dpi, FW_SEMIBOLD);
+        _headingFont = DisplayScale.CreateMessageFont(Dpi, FW_SEMIBOLD, 1.5);
+    }
+
+    private void DeleteFonts()
+    {
+        DeleteObject(Font);
+        DeleteObject(_boldFont);
+        DeleteObject(_headingFont);
+    }
+
+    private void ApplyDpi(int dpi)
+    {
+        Dpi = dpi;
+        (HFONT font, HFONT bold, HFONT heading) = (Font, _boldFont, _headingFont);
+        CreateFonts();
+        foreach (Control control in _controls.Values)
+            control.OnDpiChanged(Font);
+        DeleteObject(font);
+        DeleteObject(bold);
+        DeleteObject(heading);
+        OnDpiChanged();
+    }
 
     /// <summary>Lays the controls out again (after a panel shows or hides).</summary>
     protected void Relayout()
@@ -121,9 +206,12 @@ public abstract unsafe partial class Window
     private void ApplyTheme()
     {
         IsDark = DarkMode.IsEnabled;
-        DarkMode.ApplyToWindow(Handle);
+        if (_parent is null) DarkMode.ApplyToWindow(Handle);
+        else DarkMode.ApplyToControl(Handle);
         foreach (Control control in _controls.Values)
             control.ApplyTheme(IsDark);
+        foreach (Window panel in _panels)
+            panel.ApplyTheme();
         OnThemeChanged();
         RedrawWindow(Handle, null, HRGN.NULL, RDW.RDW_INVALIDATE | RDW.RDW_ERASE | RDW.RDW_ALLCHILDREN | RDW.RDW_FRAME);
     }
@@ -143,14 +231,11 @@ public abstract unsafe partial class Window
                 MINMAXINFO* limits = (MINMAXINFO*)lParam;
                 limits->ptMinTrackSize = new POINT { x = Scale(MinimumWidth), y = Scale(MinimumHeight) };
                 return 0;
+            case WM_DPICHANGED_AFTERPARENT:
+                ApplyDpi(DisplayScale.ForWindow(Handle));
+                return 0;
             case WM.WM_DPICHANGED:
-                Dpi = HIWORD(wParam);
-                HFONT previous = Font;
-                Font = DisplayScale.CreateMessageFont(Dpi);
-                foreach (Control control in _controls.Values)
-                    control.OnDpiChanged(Font);
-                DeleteObject(previous);
-                OnDpiChanged();
+                ApplyDpi(HIWORD(wParam));
                 RECT* suggested = (RECT*)lParam;
                 SetWindowPos(Handle, HWND.NULL, suggested->left, suggested->top,
                     suggested->right - suggested->left, suggested->bottom - suggested->top, SWP.SWP_NOZORDER | SWP.SWP_NOACTIVATE);
@@ -172,8 +257,11 @@ public abstract unsafe partial class Window
                 return 0;
             case WM.WM_CTLCOLORSTATIC:
             case WM.WM_CTLCOLORBTN:
+            case WM_CTLCOLOREDIT:
+            case WM_CTLCOLORLISTBOX:
                 HDC context = (HDC)(nint)wParam;
-                SetTextColor(context, IsDark ? DarkTextColor : GetSysColor(COLOR_WINDOWTEXT));
+                bool secondary = _controls.TryGetValue((nint)lParam, out Control? colored) && colored.IsSecondaryText;
+                SetTextColor(context, TextColor(secondary));
                 SetBkColor(context, IsDark ? DarkBackgroundColor : GetSysColor(COLOR_WINDOW));
                 return (nint)BackgroundBrush;
             case WM.WM_ERASEBKGND:
@@ -196,7 +284,8 @@ public abstract unsafe partial class Window
                 return 0;
             case WM.WM_NCDESTROY:
                 _self.Free();
-                DeleteObject(Font);
+                _parent?._panels.Remove(this);
+                DeleteFonts();
                 DeleteObject(_darkBackground);
                 HWND destroyed = Handle;
                 Handle = HWND.NULL;

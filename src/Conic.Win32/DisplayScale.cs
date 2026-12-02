@@ -35,8 +35,7 @@ public static unsafe class DisplayScale
 
     public static int Scale(int value, int dpi) => MulDiv(value, dpi, Default);
 
-    /// <summary>The message font (Segoe UI on Windows 7 and later) at <paramref name="dpi"/>.</summary>
-    public static HFONT CreateMessageFont(int dpi)
+    public static HFONT CreateMessageFont(int dpi, int weight = 0, double size = 1)
     {
         NONCLIENTMETRICSW metrics = new() { cbSize = (uint)sizeof(NONCLIENTMETRICSW) };
         if (SystemParametersInfoForDpiExport != null)
@@ -49,6 +48,8 @@ public static unsafe class DisplayScale
             SystemParametersInfoW(SPI.SPI_GETNONCLIENTMETRICS, metrics.cbSize, &metrics, 0);
             metrics.lfMessageFont.lfHeight = MulDiv(metrics.lfMessageFont.lfHeight, dpi, ForSystem());
         }
+        if (weight > 0) metrics.lfMessageFont.lfWeight = weight;
+        metrics.lfMessageFont.lfHeight = (int)Math.Round(metrics.lfMessageFont.lfHeight * size);
         return CreateFontIndirectW(&metrics.lfMessageFont);
     }
 

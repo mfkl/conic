@@ -5,9 +5,20 @@ using static Conic.Win32.Constants;
 
 namespace Conic.Win32;
 
+public enum FontRole
+{
+    Normal,
+    Bold,
+    Heading,
+}
+
 /// <summary>A standard child control of a <see cref="Window"/>.</summary>
 public abstract unsafe class Control
 {
+    private const nuint SubclassId = 100;
+    private GCHandle _self;
+    private FontRole _fontRole;
+
     protected Control(Window parent, string className, string text, uint style, uint extendedStyle = 0)
     {
         Parent = parent;
@@ -21,6 +32,8 @@ public abstract unsafe class Control
             throw new InvalidOperationException($"Windows could not create a {className} control.");
         parent.Add(this);
         SendMessageW(Handle, WM.WM_SETFONT, (WPARAM)(nint)parent.Font, 1);
+        _self = GCHandle.Alloc(this);
+        SetWindowSubclass(Handle, &ControlSubclass, SubclassId, (nuint)(nint)GCHandle.ToIntPtr(_self));
     }
 
     public Window Parent { get; }
@@ -28,6 +41,73 @@ public abstract unsafe class Control
     public HWND Handle { get; }
 
     public int Id { get; }
+
+    public bool IsSecondaryText { get; set; }
+
+    public FontRole FontRole
+    {
+        get => _fontRole;
+        set
+        {
+            _fontRole = value;
+            SendMessageW(Handle, WM.WM_SETFONT, (WPARAM)(nint)Parent.FontFor(value), 1);
+        }
+    }
+
+    // Unless focused, the wheel scrolls the page instead.
+    protected virtual bool LeavesWheelUnlessFocused => false;
+
+    public virtual void Destroy()
+    {
+        Parent.Remove(this);
+        DestroyWindow(Handle);
+    }
+
+    public SIZE MeasureText(string? text = null, int wrapWidth = 0)
+    {
+        text ??= Text;
+        HDC context = GetDC(Handle);
+        HGDIOBJ previous = SelectObject(context, (HGDIOBJ)(nint)Parent.FontFor(FontRole));
+        RECT area = new() { right = wrapWidth > 0 ? wrapWidth : 0 };
+        uint format = (uint)(DT.DT_CALCRECT | DT.DT_NOPREFIX | (wrapWidth > 0 ? DT.DT_WORDBREAK : DT.DT_SINGLELINE));
+        fixed (char* chars = text.Length == 0 ? " " : text)
+            DrawTextW(context, chars, -1, &area, format);
+        SelectObject(context, previous);
+        ReleaseDC(Handle, context);
+        return new SIZE { cx = area.right, cy = area.bottom };
+    }
+
+    internal virtual LRESULT? OnControlMessage(uint message, WPARAM wParam, LPARAM lParam) => null;
+
+    [UnmanagedCallersOnly]
+    private static LRESULT ControlSubclass(HWND window, uint message, WPARAM wParam, LPARAM lParam, nuint id, nuint data)
+    {
+        GCHandle handle = GCHandle.FromIntPtr((nint)data);
+        if (handle.Target is not Control control)
+            return DefSubclassProc(window, message, wParam, lParam);
+        try
+        {
+            switch (message)
+            {
+                case WM.WM_SETFOCUS:
+                    control.Parent.OnControlFocused(control);
+                    break;
+                case WM.WM_MOUSEWHEEL when control.LeavesWheelUnlessFocused && GetFocus() != window:
+                    return SendMessageW(control.Parent.Handle, message, wParam, lParam);
+                case WM.WM_NCDESTROY:
+                    RemoveWindowSubclass(window, &ControlSubclass, id);
+                    handle.Free();
+                    return DefSubclassProc(window, message, wParam, lParam);
+            }
+            if (control.OnControlMessage(message, wParam, lParam) is { } handled)
+                return handled;
+        }
+        catch (Exception exception)
+        {
+            Environment.FailFast("Unhandled exception in a control's subclass.", exception);
+        }
+        return DefSubclassProc(window, message, wParam, lParam);
+    }
 
     public string Text
     {
@@ -46,21 +126,32 @@ public abstract unsafe class Control
         }
     }
 
-    public bool IsEnabled
+    public virtual bool IsEnabled
     {
         get => IsWindowEnabled(Handle);
         set => EnableWindow(Handle, value);
     }
 
-    public bool IsVisible
+    public virtual bool IsVisible
     {
-        get => IsWindowVisible(Handle);
+        get => (GetWindowLongW(Handle, GWL.GWL_STYLE) & WS.WS_VISIBLE) != 0;
         set => ShowWindow(Handle, value ? SW.SW_SHOW : SW.SW_HIDE);
     }
 
     /// <summary>Places the control, in pixels of the parent's client area.</summary>
-    public void SetBounds(int x, int y, int width, int height) =>
+    public virtual void SetBounds(int x, int y, int width, int height) =>
         SetWindowPos(Handle, HWND.NULL, x, y, Math.Max(0, width), Math.Max(0, height), SWP.SWP_NOZORDER | SWP.SWP_NOACTIVATE);
+
+    public RECT Bounds
+    {
+        get
+        {
+            RECT area;
+            GetWindowRect(Handle, &area);
+            MapWindowPoints(HWND.NULL, Parent.Handle, (POINT*)&area, 2);
+            return area;
+        }
+    }
 
     public void Focus() => SetFocus(Handle);
 
@@ -72,7 +163,7 @@ public abstract unsafe class Control
 
     internal virtual void ApplyTheme(bool dark) { }
 
-    internal virtual void OnDpiChanged(HFONT font) => SendMessageW(Handle, WM.WM_SETFONT, (WPARAM)(nint)font, 1);
+    internal virtual void OnDpiChanged(HFONT font) => SendMessageW(Handle, WM.WM_SETFONT, (WPARAM)(nint)Parent.FontFor(_fontRole), 1);
 }
 
 public sealed class Button : Control
@@ -92,8 +183,8 @@ public sealed class Button : Control
 
 public sealed class Label : Control
 {
-    public Label(Window parent, string text = "", bool alignRight = false)
-        : base(parent, "STATIC", text, (uint)(SS.SS_NOPREFIX | SS.SS_ENDELLIPSIS | SS.SS_CENTERIMAGE | (alignRight ? SS.SS_RIGHT : SS.SS_LEFT))) { }
+    public Label(Window parent, string text = "", bool alignRight = false, bool wrap = false)
+        : base(parent, "STATIC", text, (uint)(SS.SS_NOPREFIX | (wrap ? 0 : SS.SS_ENDELLIPSIS | SS.SS_CENTERIMAGE) | (alignRight ? SS.SS_RIGHT : SS.SS_LEFT))) { }
 }
 
 /// <summary>A trackbar from 0 to <see cref="Maximum"/>, without tick marks.</summary>
@@ -113,6 +204,8 @@ public sealed unsafe class Slider : Control
     public int Maximum { get; }
 
     public bool IsDragging => _dragging;
+
+    protected override bool LeavesWheelUnlessFocused => true;
 
     /// <summary>The position; setting it does not raise the events.</summary>
     public int Value
@@ -164,6 +257,7 @@ public sealed unsafe class Slider : Control
 /// <summary>A report list view whose rows are asked for when shown (LVS_OWNERDATA).</summary>
 public sealed unsafe class ListView : Control
 {
+    private const uint LvisFocused = 0x1, LvisSelected = 0x2;
     private readonly List<int> _columnWidths = [];
     private readonly GCHandle _self;
     private bool _dark;
@@ -186,8 +280,19 @@ public sealed unsafe class ListView : Control
 
     public event Action<int>? ItemActivated;
 
+    public event Action<int>? SelectionChanged;
+
     /// <summary>A key pressed in the list (its virtual-key code).</summary>
     public event Action<int>? KeyDown;
+
+    public void Invalidate() => InvalidateRect(Handle, null, true);
+
+    public void Select(int index)
+    {
+        LVITEMW item = new() { stateMask = LvisSelected | LvisFocused, state = LvisSelected | LvisFocused };
+        SendMessageW(Handle, LVM.LVM_SETITEMSTATE, (WPARAM)(nuint)index, (nint)(&item));
+        SendMessageW(Handle, LVM.LVM_ENSUREVISIBLE, (WPARAM)(nuint)index, 0);
+    }
 
     /// <summary>The selected row, or -1.</summary>
     public int SelectedIndex => (int)SendMessageW(Handle, LVM.LVM_GETNEXTITEM, unchecked((nuint)(-1)), LVNI.LVNI_SELECTED);
@@ -253,6 +358,12 @@ public sealed unsafe class ListView : Control
                 return 0;
             case LVN.LVN_ITEMACTIVATE:
                 ItemActivated?.Invoke(((NMITEMACTIVATE*)header)->iItem);
+                return 0;
+            case LVN.LVN_ITEMCHANGED:
+                NMLISTVIEW* change = (NMLISTVIEW*)header;
+                if ((change->uChanged & LVIF.LVIF_STATE) != 0 && (change->uNewState & LvisSelected) != 0
+                    && (change->uOldState & LvisSelected) == 0)
+                    SelectionChanged?.Invoke(change->iItem);
                 return 0;
             case LVN.LVN_KEYDOWN:
                 KeyDown?.Invoke(((NMLVKEYDOWN*)header)->wVKey);

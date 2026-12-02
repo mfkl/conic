@@ -113,6 +113,9 @@ internal sealed unsafe class MainWindow : Window
         _openFolder.Click += () => _player.Registry.Execute(PlayerCommandId.OpenFolder);
         _bar = new ControlBar(this, _player);
         _overlay = new TitleOverlay(this, _titleBar);
+        DropTarget drop = new(_player.OpenDroppedSources, _player.OpenDroppedText);
+        foreach (HWND target in new[] { Handle, _bar.Handle, _overlay.Handle })
+            drop.Register(target);
 
         _drawer = new Drawer(this, _player) { IsVisible = false };
         _library = new LibraryPanel(this, _player) { IsVisible = false };

@@ -13,7 +13,8 @@ internal static unsafe class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        CoInitializeEx(null, (uint)COINIT.COINIT_APARTMENTTHREADED);
+        // OLE, not only COM: drag and drop.
+        OleInitialize(null);
         INITCOMMONCONTROLSEX controls = new()
         {
             dwSize = (uint)sizeof(INITCOMMONCONTROLSEX),

@@ -42,10 +42,13 @@ internal static unsafe class Program
         using Vlc4Engine engine = new(arguments);
         engine.SetRepeatMode(QueueModeSettings.Repeat(settings.Current.QueueRepeat));
         engine.SetOrder(QueueModeSettings.Order(settings.Current.QueueShuffle));
-        void ApplyOpenArguments(PlayerSettings current) => engine.OpenArguments =
-            PlayerEngineOptions.Arguments(current, SecretProtection.Unprotect(current.HttpProxyPasswordProtected));
-        ApplyOpenArguments(settings.Current);
-        settings.Changed += (_, current) => ApplyOpenArguments(current);
+        void ApplyEngineSettings(PlayerSettings current)
+        {
+            engine.OpenArguments = PlayerEngineOptions.Arguments(current, SecretProtection.Unprotect(current.HttpProxyPasswordProtected));
+            engine.SetLiveSettings(AudioEngineOptions.Live(current), SubtitleEngineOptions.Live(current), VideoEngineOptions.Live(current));
+        }
+        ApplyEngineSettings(settings.Current);
+        settings.Changed += (_, current) => ApplyEngineSettings(current);
 
         MainWindow? window = null;
         PlayerPresentationViewModel player = new(

@@ -279,6 +279,7 @@ public sealed unsafe partial class Vlc4Engine : IMediaEngine, IPlayerTransport, 
             if (_playerListener == null || _aoutListener == null || _playlistListener == null)
                 throw new InvalidOperationException("VLC could not register Conic's player listeners.");
             _core = core;
+            ResetLive();
         }
         catch
         {

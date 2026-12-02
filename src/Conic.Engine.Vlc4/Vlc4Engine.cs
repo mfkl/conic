@@ -366,6 +366,7 @@ public sealed unsafe partial class Vlc4Engine : IMediaEngine, IPlayerTransport, 
             currentId = playing >= 0 && (nuint)playing < VlcPlaylist.Count(core.Playlist)
                 ? VlcPlaylistItem.GetId(VlcPlaylist.Get(core.Playlist, (nuint)playing))
                 : 0;
+            ReadCapabilities(core, currentId, state is PlayerState.Playing or PlayerState.Paused);
         }
         finally { core.Unlock(); }
         float volume = VlcPlayerAout.GetVolume(core.Player);

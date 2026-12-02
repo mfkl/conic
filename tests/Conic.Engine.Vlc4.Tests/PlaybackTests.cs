@@ -37,9 +37,12 @@ public sealed class PlaybackTests(ITestOutputHelper output)
         WaitFor(engine, state => state.Elapsed >= TimeSpan.FromSeconds(4.5), "past the middle after a seek");
 
         engine.TogglePause();
-        MediaEngineState paused = WaitFor(engine, state => state.Status == PlaybackStatus.Paused, "paused");
+        WaitFor(engine, state => state.Status == PlaybackStatus.Paused, "paused");
+        // VLC may report the last frame's time just after the pause.
+        Thread.Sleep(300);
+        TimeSpan paused = engine.State.Elapsed;
         Thread.Sleep(500);
-        Assert.Equal(paused.Elapsed, engine.State.Elapsed);
+        Assert.Equal(paused, engine.State.Elapsed);
 
         engine.TogglePause();
         WaitFor(engine, state => state.Status == PlaybackStatus.Playing, "playing again");

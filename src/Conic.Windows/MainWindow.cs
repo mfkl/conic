@@ -26,12 +26,16 @@ internal sealed unsafe class MainWindow : Window
     private readonly PlayerPresentationViewModel _player;
     private readonly PlayerSettingsService _settings;
     private readonly TitleBar _titleBar;
+    // Home's sections, beside its content.
+    private readonly HomeNav _nav;
+    private bool _sidebarOpen = true;
     // File, Playback, View and Help, under the title bar's ⋮.
     private readonly MenuBar _menu;
     private readonly Dictionary<int, PlayerMenuItem> _menuItems = [];
     private MenuBar? _contextMenu;
-    // Home: Continue watching, Recent and Favorites as groups of thumbnails.
+    // Home: Continue watching, Recent and Favorites as groups of thumbnails, or one section's.
     private readonly IconList _home;
+    private readonly Label _homeEmpty;
     private readonly ShellThumbnails _thumbnails = new();
     private List<HomeMediaItem> _homeItems = [];
     private int _homeVersion;
@@ -66,8 +70,10 @@ internal sealed unsafe class MainWindow : Window
         _settings = settings;
 
         _menu = new MenuBar(BuildMenu(PlayerMenus.MenuBar(MenuPlatform.Windows)), popup: true);
-        _titleBar = new TitleBar(this, player);
+        Painter painter = new();
+        _titleBar = new TitleBar(this, player, painter);
         _titleBar.Clicked += OnTitleClicked;
+        _nav = new HomeNav(this, player, painter);
         UseCustomFrame();
 
         _video = new VideoView(this) { IsVisible = false };
@@ -79,8 +85,9 @@ internal sealed unsafe class MainWindow : Window
         };
         // A wrapping list shows more than the design's row of five cards.
         _player.HomeSectionCardLimit = 24;
-        foreach (IReadOnlyList<HomeMediaItem> section in new[] { _player.HomeContinueItems, _player.HomeRecentItems, _player.HomeFavoriteItems })
+        foreach (IReadOnlyList<HomeMediaItem> section in new[] { _player.HomeContinueItems, _player.HomeRecentItems, _player.HomeFavoriteItems, _player.HomeItems })
             ((System.Collections.Specialized.INotifyCollectionChanged)section).CollectionChanged += (_, _) => _homeDirty = true;
+        _homeEmpty = new Label(this, wrap: true) { IsSecondaryText = true, IsVisible = false };
         _bar = new ControlBar(this, _player);
 
         _drawer = new Drawer(this, _player) { IsVisible = false };
@@ -106,6 +113,8 @@ internal sealed unsafe class MainWindow : Window
             return null;
         if (_titleBar.OnMessage(message, wParam, lParam) is { } title)
             return title;
+        if (_nav.OnMessage(message, wParam, lParam) is { } nav)
+            return nav;
         switch (message)
         {
             // Without a caption: the client area starts at the window's top, below the
@@ -129,13 +138,15 @@ internal sealed unsafe class MainWindow : Window
                 RECT client;
                 GetClientRect(Handle, &client);
                 _titleBar.Paint(context, client.right);
+                _nav.Paint(context);
                 EndPaint(Handle, &paint);
                 return 0;
             case WM.WM_ERASEBKGND:
-                RECT below;
-                GetClientRect(Handle, &below);
-                below.top = _titleBar.Height;
-                FillRect((HDC)(nint)wParam, &below, BackgroundBrush);
+                RECT content;
+                GetClientRect(Handle, &content);
+                content.top = _titleBar.Height;
+                content.left = _nav.Width;
+                FillRect((HDC)(nint)wParam, &content, BackgroundBrush);
                 return 1;
             // Alt, F10 or Alt and a menu's letter: the ⋮ menu.
             case WM.WM_SYSCOMMAND when ((nint)wParam & 0xFFF0) == SC.SC_KEYMENU && lParam != ' ':
@@ -169,14 +180,16 @@ internal sealed unsafe class MainWindow : Window
 
     protected override void OnLayout(int width, int height)
     {
-        int margin = Scale(12), top = _titleBar.Height;
+        int margin = Scale(12), top = _titleBar.Height, nav = _nav.Width;
         height -= top;
+        _nav.Top = top;
         // The drawer or the library docks on the right; the video fills the rest.
         int panel = _drawerShown || _libraryShown ? Math.Min(Scale(360), width / 2) : 0;
         if (_drawerShown) _drawer.SetBounds(width - panel, top, panel, height);
         if (_libraryShown) _library.SetBounds(width - panel, top, panel, height);
         width -= panel;
-        _home.SetBounds(margin, top + margin, width - 2 * margin, height - 2 * margin);
+        _home.SetBounds(nav + margin, top + margin, width - nav - 2 * margin, height - 2 * margin);
+        _homeEmpty.SetBounds(nav + 2 * margin, top + 2 * margin, width - nav - 4 * margin, Scale(60));
         if (_player.ShowMiniPlayer)
         {
             // The mini player: the video itself, small in the corner of Home.
@@ -257,6 +270,10 @@ internal sealed unsafe class MainWindow : Window
     {
         switch (part)
         {
+            case TitlePart.Sidebar:
+                _sidebarOpen = !_sidebarOpen;
+                Refresh();
+                break;
             case TitlePart.Queue:
                 _player.Registry.Execute(PlayerCommandId.ToggleQueue);
                 break;
@@ -438,7 +455,12 @@ internal sealed unsafe class MainWindow : Window
         return PlayerShortcutPolicy.TryDispatch(_player.Registry, shortcuts, gesture);
     }
 
-    private void OnPlayerChanged(object? sender, PropertyChangedEventArgs e) => Refresh();
+    private void OnPlayerChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        // Raised when the section changes, which may leave the cards as they were.
+        if (e.PropertyName == nameof(PlayerPresentationViewModel.ShowHomeSections)) _homeDirty = true;
+        Refresh();
+    }
 
     private void OnPlaybackFinished()
     {
@@ -459,15 +481,22 @@ internal sealed unsafe class MainWindow : Window
         // Home, or the player; on Home, media that plays shows as the mini player.
         bool home = _player.IsHomeOpen || !_player.HasPlayableMedia;
         bool video = _player.HasPlayableMedia;
-        if (_home.IsVisible != home || _video.IsVisible != video || _miniPlayer != _player.ShowMiniPlayer)
+        bool nav = home && _sidebarOpen;
+        if (_home.IsVisible != home || _video.IsVisible != video || _miniPlayer != _player.ShowMiniPlayer || _nav.IsShown != nav)
         {
             _home.IsVisible = home;
             _video.IsVisible = video;
             _miniPlayer = _player.ShowMiniPlayer;
+            _nav.IsShown = nav;
             Relayout();
+            InvalidateRect(Handle, null, true);
         }
         if (_homeDirty && home)
             RefreshHome();
+        _homeEmpty.IsVisible = home && !_player.HomeHasItems;
+        if (_homeEmpty.Text != _player.HomeEmptyMessage) _homeEmpty.Text = _player.HomeEmptyMessage;
+        _titleBar.IsSidebarOpen = _sidebarOpen;
+        _nav.Update();
         _chrome.SetPlaybackState(_player.IsPlaying, _settings.Current.AutoHideControls);
         string title = _player.HasPlayableMedia && !home ? _player.TitleBarText : string.Empty;
         Title = title.Length == 0 ? "Conic" : $"{title} - Conic";
@@ -477,7 +506,7 @@ internal sealed unsafe class MainWindow : Window
         _bar.Invalidate();
     }
 
-    /// <summary>Home's sections as groups, each card's thumbnail asked from the shell.</summary>
+    /// <summary>Home's sections as groups, or the chosen section's cards; each card's thumbnail asked from the shell.</summary>
     private void RefreshHome()
     {
         _homeDirty = false;
@@ -485,12 +514,10 @@ internal sealed unsafe class MainWindow : Window
         List<(int, string)> groups = [];
         List<HomeMediaItem> items = [];
         List<IconListItem> cards = [];
-        foreach ((int id, string header, IReadOnlyList<HomeMediaItem> section) in new[]
-        {
-            (1, "Continue watching", _player.HomeContinueItems),
-            (2, "Recent", _player.HomeRecentItems),
-            (3, "Favorites", _player.HomeFavoriteItems),
-        })
+        (int, string, IReadOnlyList<HomeMediaItem>)[] sections = _player.ShowHomeSections
+            ? [(1, "Continue watching", _player.HomeContinueItems), (2, "Recent", _player.HomeRecentItems), (3, "Favorites", _player.HomeFavoriteItems)]
+            : [(1, _player.HomeSection, _player.HomeGridItems)];
+        foreach ((int id, string header, IReadOnlyList<HomeMediaItem> section) in sections)
         {
             if (section.Count == 0) continue;
             groups.Add((id, header));

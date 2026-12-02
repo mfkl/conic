@@ -7,20 +7,17 @@ using static TerraFX.Interop.Windows.Windows;
 
 namespace Conic.Windows;
 
-internal enum TitlePart { None, Back, Queue, More, Minimize, Maximize, Close }
+internal enum TitlePart { None, Sidebar, Back, Queue, More, Minimize, Maximize, Close }
 
 /// <summary>
 /// Conic's title bar, drawn at the top of the main window's client area:
-/// back, the logo, the title, the queue, the ⋮ menu and, when the window
-/// has no caption of its own, the window buttons.
+/// the sidebar toggle on Home, back, the logo, the title, the queue, the ⋮
+/// menu and, when the window has no caption of its own, the window buttons.
 /// </summary>
-internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel player)
+internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel player, Painter painter)
 {
     public const int HeightDip = 40;
     private static readonly DXGI_RGBA CloseHover = Direct2D.Color(0xC4, 0x2B, 0x1C);
-    private ID2D1DCRenderTarget* _target;
-    private IDWriteTextFormat* _titleFormat;
-    private int _titleFormatDpi;
     private HICON _logo;
     private int _logoSize;
     private TitlePart _hover, _pressed;
@@ -34,10 +31,18 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
     /// <summary>Whether the window buttons and the top resize border are Conic's.</summary>
     public bool HasWindowButtons { get; set; }
 
+    public bool IsSidebarOpen { get; set; }
+
     public int Height => IsShown ? window.Scale(HeightDip) : 0;
 
     /// <summary>The thickness of the resize border Windows would put above the caption.</summary>
     public int ResizeBorder { get; set; }
+
+    public static DXGI_RGBA Background(bool dark) => dark ? Direct2D.Color(0, 0, 0) : Direct2D.Color(0xF3, 0xF3, 0xF3);
+
+    public static DXGI_RGBA Foreground(bool dark, float alpha = 1) => dark ? Direct2D.Color(255, 255, 255, alpha) : Direct2D.Color(0x1A, 0x1A, 0x1A, alpha);
+
+    public static DXGI_RGBA HoverFill(bool dark) => dark ? Direct2D.Color(255, 255, 255, 0.1f) : Direct2D.Color(0, 0, 0, 0.06f);
 
     private bool IsHome => player.IsHomeOpen || !player.HasPlayableMedia;
 
@@ -46,7 +51,7 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
     /// <summary>Repaints when what it shows changed.</summary>
     public void Update()
     {
-        string state = $"{IsHome} {player.Registry.CanExecute(BackCommand)} {player.TitleBarText}";
+        string state = $"{IsHome} {IsSidebarOpen} {player.Registry.CanExecute(BackCommand)} {player.TitleBarText}";
         if (state == _state) return;
         _state = state;
         Invalidate();
@@ -87,7 +92,7 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
                 return null;
             case WM.WM_MOUSELEAVE:
                 _tracking = false;
-                if (_hover is TitlePart.Back or TitlePart.Queue or TitlePart.More) SetHover(TitlePart.None);
+                if (!IsWindowButton(_hover)) SetHover(TitlePart.None);
                 return null;
             case WM.WM_LBUTTONDOWN when point.y < Height && PartAt(point) is not TitlePart.None and var part:
                 _pressed = part;
@@ -104,7 +109,7 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
             case WM.WM_NCMOUSELEAVE:
                 _trackingFrame = false;
                 _pressed = TitlePart.None;
-                if (_hover is TitlePart.Minimize or TitlePart.Maximize or TitlePart.Close) SetHover(TitlePart.None);
+                if (IsWindowButton(_hover)) SetHover(TitlePart.None);
                 return null;
             // Windows would draw its own buttons on these.
             case WM.WM_NCLBUTTONDOWN or WM.WM_NCLBUTTONDBLCLK when Part((int)(nint)wParam) is not TitlePart.None and var part:
@@ -121,61 +126,54 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
     {
         if (!IsShown) return;
         bool dark = window.IsDark;
-        DXGI_RGBA background = dark ? Direct2D.Color(0, 0, 0) : Direct2D.Color(0xF3, 0xF3, 0xF3);
-        DXGI_RGBA foreground = dark ? Direct2D.Color(255, 255, 255, _active ? 1 : 0.6f) : Direct2D.Color(0x1A, 0x1A, 0x1A, _active ? 1 : 0.6f);
-        DXGI_RGBA dimmed = dark ? Direct2D.Color(255, 255, 255, 0.36f) : Direct2D.Color(0, 0, 0, 0.36f);
-        DXGI_RGBA hover = dark ? Direct2D.Color(255, 255, 255, 0.1f) : Direct2D.Color(0, 0, 0, 0.06f);
-        int height = Height;
-        RECT area = new() { right = width, bottom = height };
-        ID2D1DCRenderTarget* target = Target();
-        target->BindDC(context, &area);
-        target->BeginDraw();
+        DXGI_RGBA background = Background(dark), foreground = Foreground(dark, _active ? 1 : 0.6f), dimmed = Foreground(dark, 0.36f);
+        ID2D1RenderTarget* target = painter.Begin(context, new RECT { right = width, bottom = Height });
         target->Clear(&background);
-        using (Brushes brushes = new((ID2D1RenderTarget*)target))
+        using (Brushes brushes = new(target))
         {
             foreach ((TitlePart part, RECT bounds) in Parts(width))
             {
                 bool enabled = part != TitlePart.Back || player.Registry.CanExecute(BackCommand);
-                bool windowButton = part is TitlePart.Minimize or TitlePart.Maximize or TitlePart.Close;
                 D2D_RECT_F box = new(bounds.left, bounds.top, bounds.right, bounds.bottom);
                 if (enabled && part == _hover)
                 {
-                    if (windowButton)
+                    if (IsWindowButton(part))
                     {
-                        target->FillRectangle(&box, brushes.Get(part == TitlePart.Close ? CloseHover : hover));
+                        target->FillRectangle(&box, brushes.Get(part == TitlePart.Close ? CloseHover : HoverFill(dark)));
                     }
                     else
                     {
                         float inset = window.Scale(4);
                         D2D1_ROUNDED_RECT rounded = new() { rect = new(box.left + inset, box.top + inset, box.right - inset, box.bottom - inset), radiusX = inset, radiusY = inset };
-                        target->FillRoundedRectangle(&rounded, brushes.Get(hover));
+                        target->FillRoundedRectangle(&rounded, brushes.Get(HoverFill(dark)));
                     }
                 }
-                float icon = window.Scale(windowButton ? 16 : 20);
+                float icon = window.Scale(IsWindowButton(part) ? 16 : 20);
                 float x = (box.left + box.right - icon) / 2, y = (box.top + box.bottom - icon) / 2;
-                DXGI_RGBA color = !enabled ? dimmed : part == TitlePart.Close && part == _hover ? Direct2D.Color(255, 255, 255) : foreground;
+                DXGI_RGBA color = !enabled ? dimmed
+                    : part == TitlePart.Close && part == _hover ? Direct2D.Color(255, 255, 255)
+                    : part == TitlePart.Sidebar && IsSidebarOpen ? HomeNav.Accent
+                    : foreground;
                 // The design's ⋮ is the shared ⋯ turned upright.
                 D2D_MATRIX_3X2_F turn = part == TitlePart.More ? D2D_MATRIX_3X2_F.Rotation(90, new D2D_POINT_2F(x + icon / 2, y + icon / 2)) : D2D_MATRIX_3X2_F.Identity;
                 target->SetTransform(&turn);
-                Direct2D.DrawIcon((ID2D1RenderTarget*)target, PlayerIcons.Get(Icon(part)), new D2D_RECT_F(x, y, x + icon, y + icon), brushes.Get(color));
+                Direct2D.DrawIcon(target, PlayerIcons.Get(Icon(part)), new D2D_RECT_F(x, y, x + icon, y + icon), brushes.Get(color));
                 D2D_MATRIX_3X2_F identity = D2D_MATRIX_3X2_F.Identity;
                 target->SetTransform(&identity);
             }
             if (!IsHome && TitleBounds(width) is { } title)
-            {
-                string text = player.TitleBarText;
-                fixed (char* characters = text)
-                    target->DrawText(characters, (uint)text.Length, TitleFormat(), &title, brushes.Get(foreground),
-                        D2D1_DRAW_TEXT_OPTIONS.D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE.DWRITE_MEASURING_MODE_NATURAL);
-            }
+                Painter.DrawText(target, player.TitleBarText, painter.Text(window.Scale(14)), title, brushes.Get(foreground));
         }
-        if (target->EndDraw(null, null) == D2DERR.D2DERR_RECREATE_TARGET)
-        {
-            _target->Release();
-            _target = null;
-        }
+        painter.End();
         RECT logo = LogoBounds();
         DrawIconEx(context, logo.left, logo.top, Logo(logo.right - logo.left), logo.right - logo.left, logo.bottom - logo.top, 0, HBRUSH.NULL, DI.DI_NORMAL);
+    }
+
+    public RECT MoreBounds()
+    {
+        RECT client;
+        GetClientRect(window.Handle, &client);
+        return Parts(client.right).First(part => part.Part == TitlePart.More).Bounds;
     }
 
     private void Release(TitlePart part)
@@ -210,6 +208,8 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
         InvalidateRect(window.Handle, &client, false);
     }
 
+    private static bool IsWindowButton(TitlePart part) => part is TitlePart.Minimize or TitlePart.Maximize or TitlePart.Close;
+
     private static TitlePart Part(int hit) => hit switch
     {
         HTMINBUTTON => TitlePart.Minimize,
@@ -220,6 +220,7 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
 
     private string Icon(TitlePart part) => part switch
     {
+        TitlePart.Sidebar => IsSidebarOpen ? "SidebarActive" : "Sidebar",
         TitlePart.Back => "ArrowLeft",
         TitlePart.Queue => "Playlist",
         TitlePart.More => "More",
@@ -238,10 +239,17 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
         return TitlePart.None;
     }
 
-    private List<(TitlePart, RECT)> Parts(int width)
+    private List<(TitlePart Part, RECT Bounds)> Parts(int width)
     {
-        int height = Height, button = window.Scale(40), windowButton = window.Scale(46), right = width;
-        List<(TitlePart, RECT)> parts = [(TitlePart.Back, new RECT { left = window.Scale(4), right = window.Scale(4) + button, bottom = height })];
+        int height = Height, button = window.Scale(40), windowButton = window.Scale(46);
+        List<(TitlePart, RECT)> parts = [];
+        int left = window.Scale(4);
+        foreach (TitlePart part in IsHome ? new[] { TitlePart.Sidebar, TitlePart.Back } : [TitlePart.Back])
+        {
+            parts.Add((part, new RECT { left = left, right = left + button, bottom = height }));
+            left += button;
+        }
+        int right = width;
         if (HasWindowButtons)
         {
             foreach (TitlePart part in new[] { TitlePart.Close, TitlePart.Maximize, TitlePart.Minimize })
@@ -261,56 +269,15 @@ internal sealed unsafe class TitleBar(Window window, PlayerPresentationViewModel
 
     private RECT LogoBounds()
     {
-        int size = window.Scale(24), left = window.Scale(4) + window.Scale(40) + window.Scale(8), top = (Height - size) / 2;
+        int size = window.Scale(24), left = window.Scale(4) + window.Scale(40) * (IsHome ? 2 : 1) + window.Scale(8), top = (Height - size) / 2;
         return new RECT { left = left, top = top, right = left + size, bottom = top + size };
     }
 
     private D2D_RECT_F? TitleBounds(int width)
     {
         float left = LogoBounds().right + window.Scale(12);
-        float right = Parts(width)[^1].Item2.left - window.Scale(12);
+        float right = Parts(width)[^1].Bounds.left - window.Scale(12);
         return right > left ? new D2D_RECT_F(left, 0, right, Height) : null;
-    }
-
-    public RECT MoreBounds()
-    {
-        RECT client;
-        GetClientRect(window.Handle, &client);
-        return Parts(client.right).First(part => part.Item1 == TitlePart.More).Item2;
-    }
-
-    private ID2D1DCRenderTarget* Target()
-    {
-        if (_target != null) return _target;
-        D2D1_RENDER_TARGET_PROPERTIES properties = new()
-        {
-            type = D2D1_RENDER_TARGET_TYPE.D2D1_RENDER_TARGET_TYPE_DEFAULT,
-            pixelFormat = new D2D1_PIXEL_FORMAT { format = DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode = D2D1_ALPHA_MODE.D2D1_ALPHA_MODE_IGNORE },
-        };
-        ID2D1DCRenderTarget* target;
-        Direct2D.ThrowIfFailed(Direct2D.Factory->CreateDCRenderTarget(&properties, &target), "CreateDCRenderTarget");
-        return _target = target;
-    }
-
-    private IDWriteTextFormat* TitleFormat()
-    {
-        if (_titleFormat != null && _titleFormatDpi == window.Dpi) return _titleFormat;
-        if (_titleFormat != null) _titleFormat->Release();
-        IDWriteTextFormat* format;
-        fixed (char* family = "Segoe UI", locale = "en-us")
-        {
-            Direct2D.ThrowIfFailed(Direct2D.Write->CreateTextFormat(family, null, DWRITE_FONT_WEIGHT.DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_STYLE.DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH.DWRITE_FONT_STRETCH_NORMAL, window.Scale(14), locale, &format), "CreateTextFormat");
-        }
-        format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT.DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        format->SetWordWrapping(DWRITE_WORD_WRAPPING.DWRITE_WORD_WRAPPING_NO_WRAP);
-        DWRITE_TRIMMING trimming = new() { granularity = DWRITE_TRIMMING_GRANULARITY.DWRITE_TRIMMING_GRANULARITY_CHARACTER };
-        IDWriteInlineObject* ellipsis;
-        Direct2D.Write->CreateEllipsisTrimmingSign(format, &ellipsis);
-        format->SetTrimming(&trimming, ellipsis);
-        ellipsis->Release();
-        _titleFormatDpi = window.Dpi;
-        return _titleFormat = format;
     }
 
     private HICON Logo(int size)

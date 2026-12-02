@@ -23,6 +23,31 @@ public sealed class PlayerMenusTests
     }
 
     [Fact]
+    public void EveryRightClickCommandIsRegisteredAndTakesItsItem()
+    {
+        PlayerPresentationViewModel vm = new(new Transport(), new Picker(), () => { }, openSettings: () => { });
+        HashSet<PlayerCommandId> registered = vm.Registry.Commands.Select(command => command.Id).ToHashSet();
+        HomeMediaItem home = new("C:\\clip.mkv", "clip", "", 0, false, PlayerCommandId.RemoveRecent, IsFavorite: true);
+
+        PlayerMenuItem[] items = [.. All(PlayerMenus.VideoContextMenu), .. All(PlayerMenus.HomeItemMenu(home)), .. All(PlayerMenus.QueueItemMenu("token"))];
+
+        Assert.All(items.Where(item => item.Command is not null), item => Assert.Contains(item.Command!.Value, registered));
+        Assert.Contains(PlayerMenus.HomeItemMenu(home), item => item.Command == PlayerCommandId.RemoveFavorite && Equals(item.Parameter, home.Source));
+        Assert.Contains(PlayerMenus.HomeItemMenu(home), item => item.Command == PlayerCommandId.RemoveHomeItem && Equals(item.Parameter, home));
+        Assert.Contains(PlayerMenus.QueueItemMenu("token"), item => item.Command == PlayerCommandId.QueueRemove && Equals(item.Parameter, "token"));
+    }
+
+    [Fact]
+    public void AMenuShowsTheStateOfWhatItToggles()
+    {
+        PlayerPresentationViewModel vm = new(new Transport(), new Picker(), () => { }, openSettings: () => { });
+
+        Assert.Equal("Play", vm.MenuHeader(new("Play/Pause", PlayerCommandId.TogglePause)));
+        Assert.Equal("Repeat off", vm.MenuHeader(new("Repeat", PlayerCommandId.QueueRepeat)));
+        Assert.Equal("Stop", vm.MenuHeader(new("Stop", PlayerCommandId.Stop)));
+    }
+
+    [Fact]
     public void WindowsHasExitAndSettingsInFileAndMacOSHasAWindowMenu()
     {
         IReadOnlyList<PlayerMenuItem> windows = PlayerMenus.MenuBar(MenuPlatform.Windows);

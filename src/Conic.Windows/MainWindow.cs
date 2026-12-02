@@ -24,6 +24,7 @@ internal sealed unsafe class MainWindow : Window
     private readonly PlayerSettingsService _settings;
     private readonly MenuBar _menu;
     private readonly Dictionary<int, PlayerMenuItem> _menuItems = [];
+    private MenuBar? _contextMenu;
     // Home: Continue watching, Recent and Favorites as groups of thumbnails.
     private readonly IconList _home;
     private readonly ShellThumbnails _thumbnails = new();
@@ -128,6 +129,9 @@ internal sealed unsafe class MainWindow : Window
                 _menuOpen = false;
                 _lastActivity = Environment.TickCount64;
                 break;
+            case WM.WM_CONTEXTMENU:
+                ShowContextMenu((HWND)(nint)wParam, lParam);
+                return 0;
             case WM.WM_TIMER when wParam == ChromeTimer:
                 UpdateChrome();
                 return 0;
@@ -172,12 +176,51 @@ internal sealed unsafe class MainWindow : Window
     {
         IReadOnlyDictionary<PlayerCommandId, string> shortcuts =
             PlayerShortcutPolicy.Effective(_player.Registry, _settings.Current.ShortcutOverrides);
-        foreach (int id in _menu.ItemsOf(menu))
+        MenuBar owner = _contextMenu is { } context && context.ItemsOf(menu).Count > 0 ? context : _menu;
+        foreach (int id in owner.ItemsOf(menu))
         {
             if (!_menuItems.TryGetValue(id, out PlayerMenuItem? item) || item.Command is not { } command) continue;
-            _menu.SetText(id, item.Header, shortcuts.TryGetValue(command, out string? gesture) ? PlayerShortcutPolicy.Display(gesture) : null);
-            _menu.SetEnabled(id, _player.Registry.CanExecute(command));
+            owner.SetText(id, _player.MenuHeader(item), shortcuts.TryGetValue(command, out string? gesture) ? PlayerShortcutPolicy.Display(gesture) : null);
+            owner.SetEnabled(id, _player.Registry.CanExecute(command, item.Parameter));
         }
+    }
+
+    // The video's menu, or a queue item's or a Home card's.
+    private void ShowContextMenu(HWND source, LPARAM point)
+    {
+        IReadOnlyList<PlayerMenuItem>? items = null;
+        if (source == _queueList.Handle)
+        {
+            int index = _queueList.ContextItem(point);
+            if (index >= 0 && index < _queueItems.Count) items = PlayerMenus.QueueItemMenu(_queueItems[index].Token);
+        }
+        else if (source == _home.Handle)
+        {
+            int index = _home.ContextItem(point);
+            if (index >= 0 && index < _homeItems.Count) items = PlayerMenus.HomeItemMenu(_homeItems[index]);
+        }
+        else if (_video.IsVisible && (source == _video.Handle || IsChild(_video.Handle, source)))
+        {
+            items = PlayerMenus.VideoContextMenu;
+        }
+        if (items is null) return;
+
+        POINT at = new() { x = (short)LOWORD(point), y = (short)HIWORD(point) };
+        if (point == -1)
+        {
+            RECT area;
+            GetWindowRect(source, &area);
+            at = new() { x = (area.left + area.right) / 2, y = (area.top + area.bottom) / 2 };
+        }
+        int count = _menuItems.Count;
+        _contextMenu = new MenuBar(BuildMenu(items), popup: true);
+        int chosen = _contextMenu.Show(this, at.x, at.y);
+        _contextMenu.Destroy();
+        _contextMenu = null;
+        PlayerMenuItem? item = _menuItems.GetValueOrDefault(chosen);
+        for (int id = FirstMenuId + count; _menuItems.Remove(id); id++) { }
+        if (item?.Command is { } command)
+            _player.Registry.Execute(command, item.Parameter);
     }
 
     protected override void OnMenuCommand(int id)
@@ -185,7 +228,7 @@ internal sealed unsafe class MainWindow : Window
         if (!_menuItems.TryGetValue(id, out PlayerMenuItem? item))
             return;
         if (item.Command is { } command)
-            _player.Registry.Execute(command);
+            _player.Registry.Execute(command, item.Parameter);
         else if (item.WindowAction is MenuWindowAction.Exit or MenuWindowAction.Close)
             Close();
         else if (item.WindowAction == MenuWindowAction.Minimize)

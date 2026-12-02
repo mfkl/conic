@@ -12,13 +12,19 @@ public sealed unsafe class MenuBar
 {
     private readonly Dictionary<nint, List<int>> _popupItems = [];
 
-    public MenuBar(IReadOnlyList<MenuItem> items)
+    public MenuBar(IReadOnlyList<MenuItem> items, bool popup = false)
     {
-        Handle = CreateMenu();
+        Handle = popup ? CreatePopupMenu() : CreateMenu();
         Append(Handle, items);
     }
 
     public HMENU Handle { get; }
+
+    // A popup menu: the chosen command id, or 0.
+    public int Show(Window owner, int x, int y) =>
+        TrackPopupMenuEx(Handle, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, owner.Handle, null);
+
+    public void Destroy() => DestroyMenu(Handle);
 
     public void AttachTo(Window window) => SetMenu(window.Handle, Handle);
 

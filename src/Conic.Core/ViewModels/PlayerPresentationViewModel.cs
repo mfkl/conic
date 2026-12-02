@@ -307,6 +307,19 @@ internal sealed partial class PlayerPresentationViewModel : INotifyPropertyChang
         };
     }
 
+    // Items named after the state they change.
+    public string MenuHeader(PlayerMenuItem item) => item.Command switch
+    {
+        PlayerCommandId.TogglePause => PlayPauseName,
+        PlayerCommandId.SkipBackward => SkipBackwardMenuText,
+        PlayerCommandId.SkipForward => SkipForwardMenuText,
+        PlayerCommandId.ToggleABLoop => ABLoopLabel,
+        PlayerCommandId.QueueRepeat => RepeatLabel,
+        PlayerCommandId.QueueShuffle => ShuffleLabel,
+        PlayerCommandId.TogglePictureInPicture => PictureInPictureLabel,
+        _ => item.Header,
+    };
+
     /// <summary>
     /// Settings › Subtitles › Show feedback for shortcuts: what a shortcut
     /// is about to do, said before it runs (its result reaches the view

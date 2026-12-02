@@ -40,6 +40,8 @@ public sealed unsafe class IconList : Control
 
     public event Action<int>? ItemActivated;
 
+    public int ContextItem(LPARAM point) => ListView.ContextItem(Handle, point);
+
     public int ImageWidth => Parent.Scale(_imageWidth);
 
     public int ImageHeight => Parent.Scale(_imageHeight);

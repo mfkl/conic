@@ -22,4 +22,6 @@ internal static class Constants
     public const uint MF_CHECKED = 0x8;
     public const uint MF_POPUP = 0x10;
     public const uint MF_SEPARATOR = 0x800;
+    public const uint TPM_RIGHTBUTTON = 0x2;
+    public const uint TPM_RETURNCMD = 0x100;
 }

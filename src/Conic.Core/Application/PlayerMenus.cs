@@ -1,3 +1,5 @@
+using Conic.ViewModels;
+
 namespace Player.Application;
 
 /// <summary>What a menu item does that is the window's, not a command's.</summary>
@@ -14,7 +16,8 @@ public sealed record PlayerMenuItem(
     string Header,
     PlayerCommandId? Command = null,
     IReadOnlyList<PlayerMenuItem>? Items = null,
-    MenuWindowAction WindowAction = MenuWindowAction.None)
+    MenuWindowAction WindowAction = MenuWindowAction.None,
+    object? Parameter = null)
 {
     public static PlayerMenuItem Separator { get; } = new(string.Empty);
 
@@ -118,7 +121,92 @@ public static class PlayerMenus
     /// <summary>The items macOS adds to its application menu, after About.</summary>
     public static IReadOnlyList<PlayerMenuItem> MacApplicationMenu { get; } = [Item("Settings…", PlayerCommandId.OpenSettings)];
 
-    private static PlayerMenuItem Item(string header, PlayerCommandId command) => new(header, command);
+    public static IReadOnlyList<PlayerMenuItem> VideoContextMenu { get; } =
+    [
+        Item("Play/Pause", PlayerCommandId.TogglePause),
+        Item("Stop", PlayerCommandId.Stop),
+        Item("Previous Item", PlayerCommandId.QueuePrevious),
+        Item("Next Item", PlayerCommandId.QueueNext),
+        Item("Skip Backward", PlayerCommandId.SkipBackward),
+        Item("Skip Forward", PlayerCommandId.SkipForward),
+        Item("Hide UI", PlayerCommandId.ToggleMinimalInterface),
+        PlayerMenuItem.Separator,
+        Menu("Playback",
+        [
+            Item("Speed 0.5×", PlayerCommandId.SetPlaybackRate, 0.5),
+            Item("Speed 1×", PlayerCommandId.SetPlaybackRate, 1.0),
+            Item("Speed 1.5×", PlayerCommandId.SetPlaybackRate, 1.5),
+            Item("Speed 2×", PlayerCommandId.SetPlaybackRate, 2.0),
+            Item("Faster", PlayerCommandId.PlaybackFaster),
+            Item("Slower", PlayerCommandId.PlaybackSlower),
+            PlayerMenuItem.Separator,
+            Item("Previous Chapter", PlayerCommandId.PreviousChapter),
+            Item("Next Chapter", PlayerCommandId.NextChapter),
+            Item("Chapters", PlayerCommandId.ToggleMediaControls, "Chapters"),
+            PlayerMenuItem.Separator,
+            Item("Jump to Time…", PlayerCommandId.JumpToTime),
+            Item("Next Frame", PlayerCommandId.NextFrame),
+            Item("A-B Loop", PlayerCommandId.ToggleABLoop),
+            Item("Next Program", PlayerCommandId.CycleProgram),
+        ]),
+        Menu("Video",
+        [
+            Item("Full Screen", PlayerCommandId.ToggleFullscreen),
+            Item("Picture in Picture", PlayerCommandId.TogglePictureInPicture),
+            Item("Video Adjustments", PlayerCommandId.ToggleMediaControls, "Video"),
+        ]),
+        Menu("Audio",
+        [
+            Item("Mute", PlayerCommandId.ToggleMute),
+            Item("Volume Up", PlayerCommandId.VolumeUp),
+            Item("Volume Down", PlayerCommandId.VolumeDown),
+            Item("Audio Tracks", PlayerCommandId.ToggleMediaControls, "Audio"),
+        ]),
+        Menu("Subtitle", [Item("Subtitle Tracks", PlayerCommandId.ToggleMediaControls, "Subtitles")]),
+        PlayerMenuItem.Separator,
+        Menu("More",
+        [
+            Item("Media Information", PlayerCommandId.MediaInformation),
+            Item("Messages", PlayerCommandId.ShowMessages),
+            Item("Settings", PlayerCommandId.OpenSettings),
+            Item("Help", PlayerCommandId.ShowHelp),
+            Item("About Conic", PlayerCommandId.ShowAbout),
+        ]),
+        Menu("Playlist",
+        [
+            Item("Playback Queue", PlayerCommandId.ToggleQueue),
+            Item("Repeat", PlayerCommandId.QueueRepeat),
+            Item("Shuffle", PlayerCommandId.QueueShuffle),
+        ]),
+        Menu("Open Media",
+        [
+            Item("Open File…", PlayerCommandId.OpenMedia),
+            Item("Open Folder…", PlayerCommandId.OpenFolder),
+            Item("Open Network Stream…", PlayerCommandId.OpenUrl),
+            Item("Open Location from Clipboard", PlayerCommandId.OpenFromClipboard),
+            Item("Load Playlist…", PlayerCommandId.LoadPlaylist),
+        ]),
+    ];
+
+    internal static IReadOnlyList<PlayerMenuItem> HomeItemMenu(HomeMediaItem item) =>
+    [
+        Item("Play", PlayerCommandId.OpenRecent, item.Source),
+        Item("Add to Queue", PlayerCommandId.Enqueue, item.Source),
+        item.IsFavorite ? Item("Remove from Favorites", PlayerCommandId.RemoveFavorite, item.Source) : Item("Add to Favorites", PlayerCommandId.AddFavorite, item.Source),
+        PlayerMenuItem.Separator,
+        Item("Remove from This Section", PlayerCommandId.RemoveHomeItem, item),
+    ];
+
+    public static IReadOnlyList<PlayerMenuItem> QueueItemMenu(string token) =>
+    [
+        Item("Play", PlayerCommandId.QueueSelect, token),
+        Item("Remove from Queue", PlayerCommandId.QueueRemove, token),
+        PlayerMenuItem.Separator,
+        Item("Sort by Name", PlayerCommandId.SortQueue),
+        Item("Clear Queue", PlayerCommandId.QueueClear),
+    ];
+
+    private static PlayerMenuItem Item(string header, PlayerCommandId command, object? parameter = null) => new(header, command, Parameter: parameter);
 
     private static PlayerMenuItem Menu(string header, IReadOnlyList<PlayerMenuItem> items) => new(header, Items: items);
 }

@@ -297,6 +297,18 @@ public sealed unsafe class ListView : Control
     /// <summary>The selected row, or -1.</summary>
     public int SelectedIndex => (int)SendMessageW(Handle, LVM.LVM_GETNEXTITEM, unchecked((nuint)(-1)), LVNI.LVNI_SELECTED);
 
+    public int ContextItem(LPARAM point) => ContextItem(Handle, point);
+
+    // The row a WM_CONTEXTMENU is for: under the pointer, or the selected one (Shift+F10).
+    internal static int ContextItem(HWND list, LPARAM point)
+    {
+        if (point == -1)
+            return (int)SendMessageW(list, LVM.LVM_GETNEXTITEM, unchecked((nuint)(-1)), LVNI.LVNI_SELECTED);
+        LVHITTESTINFO hit = new() { pt = new POINT { x = (short)LOWORD(point), y = (short)HIWORD(point) } };
+        ScreenToClient(list, &hit.pt);
+        return (int)SendMessageW(list, LVM.LVM_HITTEST, 0, (nint)(&hit));
+    }
+
     public int ItemCount
     {
         set

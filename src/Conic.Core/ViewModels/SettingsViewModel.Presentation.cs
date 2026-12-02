@@ -16,6 +16,8 @@ internal sealed partial class SettingsViewModel
     public ICommand OpenVideoControlsCommand { get; private set; } = null!;
     public ICommand OpenMediaInformationCommand { get; private set; } = null!;
     public ICommand OpenMessagesCommand { get; private set; } = null!;
+    public ICommand ClearRecentCommand { get; private set; } = null!;
+    public ICommand ClearResumeHistoryCommand { get; private set; } = null!;
 
     private void InitializeNavigationCommands()
     {
@@ -24,6 +26,8 @@ internal sealed partial class SettingsViewModel
         OpenVideoControlsCommand = Route(PlayerCommandId.ToggleMediaControls, "Video");
         OpenMediaInformationCommand = Route(PlayerCommandId.MediaInformation);
         OpenMessagesCommand = Route(PlayerCommandId.ShowMessages);
+        ClearRecentCommand = Route(PlayerCommandId.ClearRecent);
+        ClearResumeHistoryCommand = Route(PlayerCommandId.ClearResumeHistory);
     }
 
     private ICommand Route(PlayerCommandId command, object? tab = null) => new RegistryCommand(_registry ?? new PlayerCommandRegistry(), command, tab);

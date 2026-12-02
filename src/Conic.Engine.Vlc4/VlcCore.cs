@@ -56,6 +56,7 @@ internal sealed unsafe class VlcCore : IDisposable
                 instance = 0;
                 throw new InvalidOperationException($"VLC could not start (libvlc_InternalInit returned {result}).");
             }
+            Vlc4Log.Attach(instance);
 
             nint name = Marshal.StringToCoTaskMemUTF8(ControlInterface);
             try { result = CoreExports.AddInterface(instance, (byte*)name); }

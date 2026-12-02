@@ -103,6 +103,7 @@ internal sealed unsafe class MainWindow : Window
 
         _player.PropertyChanged += OnPlayerChanged;
         _player.AboutRequested += (_, _) => ShowAbout();
+        _player.PlaybackFinished += (_, _) => OnPlaybackFinished();
         ui.PreTranslate = OnKey;
         SetTimer(Handle, ChromeTimer, ChromeTimerMilliseconds, null);
         Refresh();
@@ -291,6 +292,20 @@ internal sealed unsafe class MainWindow : Window
     }
 
     private void OnPlayerChanged(object? sender, PropertyChangedEventArgs e) => Refresh();
+
+    private void OnPlaybackFinished()
+    {
+        switch (_settings.Current.PlaybackFinished)
+        {
+            case "Home":
+                if (_fullscreen) ToggleFullscreen();
+                _player.IsHomeOpen = true;
+                break;
+            case "Quit":
+                Close();
+                break;
+        }
+    }
 
     private void Refresh()
     {

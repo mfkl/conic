@@ -36,14 +36,14 @@ public abstract unsafe partial class Window
     protected Window(string title, int width, int height, int minimumWidth = 480, int minimumHeight = 320)
         : this(HWND.NULL, title, width, height, minimumWidth, minimumHeight) { }
 
-    protected Window(Window owner, string title, int width, int height, int minimumWidth = 480, int minimumHeight = 320)
-        : this(owner.Handle, title, width, height, minimumWidth, minimumHeight) { }
+    protected Window(Window owner, string title, int width, int height, int minimumWidth = 480, int minimumHeight = 320, bool fixedSize = false)
+        : this(owner.Handle, title, width, height, minimumWidth, minimumHeight, fixedSize) { }
 
-    private Window(HWND owner, string title, int width, int height, int minimumWidth, int minimumHeight)
+    private Window(HWND owner, string title, int width, int height, int minimumWidth, int minimumHeight, bool fixedSize = false)
     {
         MinimumWidth = minimumWidth;
         MinimumHeight = minimumHeight;
-        Create(owner, title, WS.WS_OVERLAPPEDWINDOW | WS.WS_CLIPCHILDREN, 0);
+        Create(owner, title, (fixedSize ? (uint)(WS.WS_CAPTION | WS.WS_SYSMENU) : WS.WS_OVERLAPPEDWINDOW) | WS.WS_CLIPCHILDREN, 0);
         SetWindowPos(Handle, HWND.NULL, 0, 0, Scale(width), Scale(height), SWP.SWP_NOMOVE | SWP.SWP_NOZORDER | SWP.SWP_NOACTIVATE);
         DarkMode.ApplyToWindow(Handle);
     }

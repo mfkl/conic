@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.ComponentModel;
 using System.Globalization;
 using Conic.ViewModels;
@@ -51,6 +52,7 @@ internal sealed unsafe class MainWindow : Window
     private WINDOWPLACEMENT _windowedPlacement;
     private nint _windowedStyle;
     private SettingsWindow? _settingsWindow;
+    private PromptWindow? _prompt;
 
     /// <summary>The window VLC draws the video into.</summary>
     public nint VideoHandle => (nint)_video.Handle;
@@ -104,6 +106,9 @@ internal sealed unsafe class MainWindow : Window
 
         _player.PropertyChanged += OnPlayerChanged;
         _player.AboutRequested += (_, _) => ShowAbout();
+        _player.JumpToTimeRequested += (_, _) => ShowJumpPrompt();
+        _player.MinimalInterfaceRequested += (_, _) => ToggleMinimalInterface();
+        _player.HelpRequested += (_, _) => Process.Start(new ProcessStartInfo(HelpUri) { UseShellExecute = true });
         _player.PlaybackFinished += (_, _) => OnPlaybackFinished();
         ui.PreTranslate = OnKey;
         SetTimer(Handle, ChromeTimer, ChromeTimerMilliseconds, null);
@@ -258,7 +263,7 @@ internal sealed unsafe class MainWindow : Window
         else
         {
             SetWindowLongPtrW(Handle, GWL.GWL_STYLE, _windowedStyle);
-            _menu.AttachTo(this);
+            if (!_chrome.IsMinimal) _menu.AttachTo(this);
             WINDOWPLACEMENT placement = _windowedPlacement;
             SetWindowPlacement(Handle, &placement);
             SetWindowPos(Handle, HWND.NULL, 0, 0, 0, 0,
@@ -269,6 +274,42 @@ internal sealed unsafe class MainWindow : Window
         _player.IsFullscreen = _fullscreen;
         WakeChrome();
         PlaceBar();
+    }
+
+    // Conic's README, the closest it has to VLC's help.
+    private const string HelpUri = "https://github.com/mfkl/conic#readme";
+
+    // Hide UI, VLC's minimal view: no menu bar; the right-click menu and the shortcuts stay.
+    private void ToggleMinimalInterface()
+    {
+        _chrome.SetMinimal(!_chrome.IsMinimal);
+        if (!_fullscreen)
+        {
+            if (_chrome.IsMinimal) MenuBar.DetachFrom(this);
+            else _menu.AttachTo(this);
+        }
+        WakeChrome();
+        PlaceBar();
+    }
+
+    public void ShowUrlPrompt() =>
+        ShowPrompt("Open Network Stream", "Network URL. You can enter multiple links, one per line (Shift+Enter).", _player.UrlText, "Open", text =>
+        {
+            _player.UrlText = text;
+            _player.Registry.Execute(PlayerCommandId.SubmitUrl);
+            return _player.HasOpenError ? _player.OpenError : null;
+        }, multiline: true);
+
+    private void ShowJumpPrompt() =>
+        ShowPrompt("Jump to Time", $"Type h:mm:ss, m:ss or seconds, up to {_player.JumpToTimeLengthText}.", _player.JumpToTimeStartText, "Jump",
+            text => _player.JumpToTime(text, out string? error) ? null : error);
+
+    private void ShowPrompt(string title, string hint, string text, string action, Func<string, string?> submit, bool multiline = false)
+    {
+        if (_prompt is not null) return;
+        _prompt = new PromptWindow(this, title, hint, text, action, submit, multiline);
+        _prompt.Closed += () => _prompt = null;
+        _prompt.ShowModal();
     }
 
     public void ShowSettings()

@@ -168,12 +168,21 @@ public sealed unsafe class TextBox : Control
     private bool _quiet;
     private string _committed = string.Empty;
 
-    public TextBox(Window parent, bool password = false)
+    private readonly bool _multiline;
+
+    public TextBox(Window parent, bool password = false, bool multiline = false)
         : base(parent, "EDIT", string.Empty,
-            WS.WS_TABSTOP | (uint)(ES.ES_AUTOHSCROLL | (password ? ES.ES_PASSWORD : 0)), WS.WS_EX_CLIENTEDGE) =>
+            WS.WS_TABSTOP | (multiline ? WS.WS_VSCROLL | (uint)(ES.ES_MULTILINE | ES.ES_WANTRETURN | ES.ES_AUTOVSCROLL) : (uint)ES.ES_AUTOHSCROLL)
+                | (uint)(password ? ES.ES_PASSWORD : 0), WS.WS_EX_CLIENTEDGE)
+    {
+        _multiline = multiline;
         ApplyTheme(parent.IsDark);
+    }
 
     public event Action<string>? TextChanged;
+
+    // Enter; in a multiline box Shift+Enter starts a line instead.
+    public event Action? Entered;
 
     // On Enter, or on leaving the box, when the text changed.
     public event Action<string>? Committed;
@@ -186,6 +195,8 @@ public sealed unsafe class TextBox : Control
                 SendMessageW(Handle, EM_SETCUEBANNER, 1, (nint)text);
         }
     }
+
+    public void SelectAll() => SendMessageW(Handle, EM.EM_SETSEL, 0, -1);
 
     public void SetText(string text)
     {
@@ -210,16 +221,20 @@ public sealed unsafe class TextBox : Control
             // Enter commits instead of pressing the default button.
             case WM.WM_GETDLGCODE when lParam != 0 && ((MSG*)lParam)->message == WM.WM_KEYDOWN && ((MSG*)lParam)->wParam == VK.VK_RETURN:
                 return (LRESULT)(nint)DLGC_WANTALLKEYS;
-            case WM.WM_KEYDOWN when wParam == VK.VK_RETURN:
+            case WM.WM_KEYDOWN when wParam == VK.VK_RETURN && !NewLine:
                 Commit();
+                Entered?.Invoke();
                 return 0;
-            case WM.WM_CHAR when wParam == '\r':
+            case WM.WM_CHAR when wParam == '\r' && !NewLine:
                 return 0; // No beep.
         }
         return null;
     }
 
-    internal override void ApplyTheme(bool dark) => DarkMode.ApplyToControl(Handle, "DarkMode_CFD");
+    // Explorer's theme darkens the scrollbar too.
+    internal override void ApplyTheme(bool dark) => DarkMode.ApplyToControl(Handle, _multiline ? "DarkMode_Explorer" : "DarkMode_CFD");
+
+    private bool NewLine => _multiline && GetKeyState(VK.VK_SHIFT) < 0;
 
     private void Commit()
     {

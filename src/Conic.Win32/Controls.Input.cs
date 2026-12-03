@@ -1,21 +1,29 @@
 using System.Globalization;
+using TerraFX.Interop.DirectX;
 using TerraFX.Interop.Windows;
 using static TerraFX.Interop.Windows.Windows;
 using static Conic.Win32.Constants;
 
 namespace Conic.Win32;
 
-// The dark theme leaves check box text black, so it is drawn here.
+// The dark theme leaves check box text black, so it is drawn here. A switch
+// is drawn in both themes; its text stays its accessible name.
 public sealed unsafe class CheckBox : Control
 {
+    private static readonly Painter s_painter = new();
+    private readonly bool _switch;
     private const int BP_CHECKBOX = 3;
     private const uint CDIS_SELECTED = 0x1, CDIS_DISABLED = 0x4, CDIS_HOT = 0x40;
     private const uint UISF_HIDEFOCUS = 0x1;
     private const uint BM_GETCHECK = 0xF0, BM_SETCHECK = 0xF1, BST_CHECKED = 1;
     private bool _quiet;
 
-    public CheckBox(Window parent, string text)
-        : base(parent, "BUTTON", text, WS.WS_TABSTOP | BS.BS_AUTOCHECKBOX) => ApplyTheme(parent.IsDark);
+    public CheckBox(Window parent, string text, bool isSwitch = false)
+        : base(parent, "BUTTON", text, WS.WS_TABSTOP | BS.BS_AUTOCHECKBOX)
+    {
+        _switch = isSwitch;
+        ApplyTheme(parent.IsDark);
+    }
 
     public event Action<bool>? Changed;
 
@@ -30,7 +38,7 @@ public sealed unsafe class CheckBox : Control
         }
     }
 
-    public int PreferredWidth => MeasureText().cx + Parent.Scale(24);
+    public int PreferredWidth => _switch ? MeasureText("Off").cx + Parent.Scale(58) : MeasureText().cx + Parent.Scale(24);
 
     internal override void OnCommand(int code)
     {
@@ -42,11 +50,16 @@ public sealed unsafe class CheckBox : Control
     internal override LRESULT OnNotify(NMHDR* header)
     {
         const uint CustomDraw = unchecked((uint)-12); // NM_CUSTOMDRAW
-        if (header->code != CustomDraw || !Parent.IsDark)
+        if (header->code != CustomDraw || !(Parent.IsDark || _switch))
             return 0;
         NMCUSTOMDRAW* draw = (NMCUSTOMDRAW*)header;
         if (draw->dwDrawStage != CDDS.CDDS_PREPAINT)
             return 0;
+        if (_switch)
+        {
+            PaintSwitch(draw);
+            return CDRF_SKIPDEFAULT;
+        }
         HTHEME theme;
         fixed (char* themeClass = "Button")
             theme = OpenThemeData(Handle, themeClass);
@@ -62,6 +75,59 @@ public sealed unsafe class CheckBox : Control
         }
         return CDRF_SKIPDEFAULT;
     }
+
+    private void PaintSwitch(NMCUSTOMDRAW* draw)
+    {
+        HDC context = draw->hdc;
+        RECT area = draw->rc;
+        FillRect(context, &area, Parent.BackgroundBrush);
+        bool on = IsChecked, dark = Parent.IsDark;
+        bool disabled = (draw->uItemState & CDIS_DISABLED) != 0, hot = (draw->uItemState & CDIS_HOT) != 0;
+        bool focused = GetFocus() == Handle && (SendMessageW(Handle, WM.WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS) == 0;
+
+        // The track, with room around it for the focus ring.
+        int margin = Parent.Scale(3), width = Parent.Scale(40), height = Parent.Scale(20);
+        int top = area.top + (area.bottom - area.top - height) / 2 - margin;
+        RECT frame = new() { left = area.right - width - 2 * margin, top = top, right = area.right, bottom = top + height + 2 * margin };
+        ID2D1RenderTarget* target = s_painter.Begin(context, frame);
+        DXGI_RGBA background = Color(Parent.BackgroundColor);
+        target->Clear(&background);
+        DXGI_RGBA off = disabled ? (dark ? Direct2D.Color(0x5A, 0x5A, 0x5A) : Direct2D.Color(0xBF, 0xBF, 0xBF)) : (dark ? Direct2D.Color(0xC5, 0xC5, 0xC5) : Direct2D.Color(0x5F, 0x5F, 0x5F));
+        DXGI_RGBA accent = disabled ? off : hot ? Direct2D.Color(0xFF, 0x9A, 0x26) : Direct2D.Color(0xFF, 0x88, 0x00);
+        float half = height / 2f, knob = Parent.Scale(hot && !disabled ? 7 : 6);
+        D2D1_ROUNDED_RECT track = new() { rect = new(margin + 0.5f, margin + 0.5f, margin + width - 0.5f, margin + height - 0.5f), radiusX = half, radiusY = half };
+        D2D1_ELLIPSE thumb = new() { point = new(margin + (on ? width - half : half), margin + half), radiusX = knob, radiusY = knob };
+        using (Brushes brushes = new(target))
+        {
+            if (on)
+            {
+                target->FillRoundedRectangle(&track, brushes.Get(accent));
+                target->FillEllipse(&thumb, brushes.Get(disabled ? background : dark ? Direct2D.Color(0, 0, 0) : Direct2D.Color(0xFF, 0xFF, 0xFF)));
+            }
+            else
+            {
+                target->DrawRoundedRectangle(&track, brushes.Get(off), 1, null);
+                target->FillEllipse(&thumb, brushes.Get(off));
+            }
+            if (focused)
+            {
+                D2D1_ROUNDED_RECT ring = new() { rect = new(1, 1, frame.right - frame.left - 1, frame.bottom - frame.top - 1), radiusX = half + margin, radiusY = half + margin };
+                COLORREF text = Parent.TextColor();
+                target->DrawRoundedRectangle(&ring, brushes.Get(Color(text)), 2, null);
+            }
+        }
+        s_painter.End();
+
+        HGDIOBJ previous = SelectObject(context, (HGDIOBJ)(nint)Parent.FontFor(FontRole));
+        SetBkMode(context, TRANSPARENT);
+        SetTextColor(context, Parent.TextColor(secondary: disabled));
+        RECT label = new() { left = area.left, top = area.top, right = frame.left - Parent.Scale(9), bottom = area.bottom };
+        fixed (char* chars = on ? "On" : "Off")
+            DrawTextW(context, chars, -1, &label, (uint)(DT.DT_RIGHT | DT.DT_VCENTER | DT.DT_SINGLELINE | DT.DT_NOPREFIX));
+        SelectObject(context, previous);
+    }
+
+    private static DXGI_RGBA Color(COLORREF color) => Direct2D.Color(GetRValue(color), GetGValue(color), GetBValue(color));
 
     private void Paint(NMCUSTOMDRAW* draw, HTHEME theme)
     {
@@ -504,7 +570,7 @@ public sealed unsafe class TreeView : Control
     internal override void ApplyTheme(bool dark)
     {
         DarkMode.ApplyToControl(Handle);
-        nint background = dark ? (nint)(uint)Window.DarkBackgroundColor : -1;
+        nint background = (nint)(uint)Parent.BackgroundColor;
         nint text = dark ? (nint)(uint)Window.DarkTextColor : -1;
         SendMessageW(Handle, TVM.TVM_SETBKCOLOR, 0, background);
         SendMessageW(Handle, TVM.TVM_SETTEXTCOLOR, 0, text);

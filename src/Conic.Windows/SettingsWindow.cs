@@ -22,7 +22,7 @@ internal sealed unsafe class SettingsWindow : Window
     private bool _refreshPending;
 
     public SettingsWindow(Window owner, SettingsViewModel settings)
-        : base(owner, "Settings", 900, 640, minimumWidth: 640, minimumHeight: 420)
+        : base(owner, "Settings", 900, 640, minimumWidth: 640, minimumHeight: 420, surface: Surface.Page)
     {
         _settings = settings;
         _search = new TextBox(this) { Placeholder = "Search settings" };
@@ -165,13 +165,13 @@ internal sealed unsafe class SettingsWindow : Window
         foreach (SectionView section in _sections)
         {
             if (!section.IsShown && !(section.IsShortcuts && _shortcuts is not null)) continue;
-            if (!first) y += Scale(20);
+            if (!first) y += Scale(18);
             first = false;
             y += section.ArrangeHeading(margin, y, content);
             foreach (RowView row in section.Rows)
             {
                 if (!row.IsShown) continue;
-                y += row.Arrange(margin, y, content) + Scale(14);
+                y += row.Arrange(margin, y, content) + Scale(4);
             }
             if (section.IsShortcuts && _shortcuts is not null)
                 y += _shortcuts.Arrange(margin, y, content) + Scale(14);

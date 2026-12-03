@@ -6,6 +6,14 @@ using static Conic.Win32.Constants;
 
 namespace Conic.Win32;
 
+/// <summary>What a window's background is: Settings' page and its cards differ in shade.</summary>
+public enum Surface
+{
+    Window,
+    Page,
+    Card,
+}
+
 /// <summary>
 /// A top-level window with standard controls. It routes their
 /// notifications to the <see cref="Control"/> objects, keeps their font at
@@ -23,7 +31,8 @@ public abstract unsafe partial class Window
     private readonly Window? _parent;
     private GCHandle _self;
     private int _nextControlId = 100;
-    private HBRUSH _darkBackground;
+    private readonly Surface _surface;
+    private HBRUSH _background;
     private HFONT _boldFont, _headingFont;
     // Layout waits for Show: the subclass creates its controls after the base constructor.
     private bool _shown;
@@ -36,11 +45,12 @@ public abstract unsafe partial class Window
     protected Window(string title, int width, int height, int minimumWidth = 480, int minimumHeight = 320)
         : this(HWND.NULL, title, width, height, minimumWidth, minimumHeight) { }
 
-    protected Window(Window owner, string title, int width, int height, int minimumWidth = 480, int minimumHeight = 320, bool fixedSize = false)
-        : this(owner.Handle, title, width, height, minimumWidth, minimumHeight, fixedSize) { }
+    protected Window(Window owner, string title, int width, int height, int minimumWidth = 480, int minimumHeight = 320, bool fixedSize = false, Surface surface = Surface.Window)
+        : this(owner.Handle, title, width, height, minimumWidth, minimumHeight, fixedSize, surface) { }
 
-    private Window(HWND owner, string title, int width, int height, int minimumWidth, int minimumHeight, bool fixedSize = false)
+    private Window(HWND owner, string title, int width, int height, int minimumWidth, int minimumHeight, bool fixedSize = false, Surface surface = Surface.Window)
     {
+        _surface = surface;
         MinimumWidth = minimumWidth;
         MinimumHeight = minimumHeight;
         Create(owner, title, (fixedSize ? (uint)(WS.WS_CAPTION | WS.WS_SYSMENU) : WS.WS_OVERLAPPEDWINDOW) | WS.WS_CLIPCHILDREN, 0);
@@ -48,9 +58,10 @@ public abstract unsafe partial class Window
         DarkMode.ApplyToWindow(Handle);
     }
 
-    protected Window(Window parent, uint style)
+    protected Window(Window parent, uint style, Surface surface = Surface.Window)
     {
         _parent = parent;
+        _surface = surface;
         Create(parent.Handle, string.Empty, WS.WS_CHILD | WS.WS_VISIBLE | WS.WS_CLIPCHILDREN | style, WS.WS_EX_CONTROLPARENT);
         parent._panels.Add(this);
         DarkMode.ApplyToControl(Handle);
@@ -59,6 +70,7 @@ public abstract unsafe partial class Window
     private void Create(HWND parent, string title, uint style, uint extendedStyle)
     {
         RegisterClass();
+        IsDark = DarkMode.IsEnabled;
         _self = GCHandle.Alloc(this);
         fixed (char* className = ClassName, text = title)
         {
@@ -70,7 +82,6 @@ public abstract unsafe partial class Window
             throw new InvalidOperationException("Windows could not create the window.");
         Dpi = DisplayScale.ForWindow(Handle);
         CreateFonts();
-        IsDark = DarkMode.IsEnabled;
     }
 
     public HWND Handle { get; private set; }
@@ -102,7 +113,16 @@ public abstract unsafe partial class Window
         set { fixed (char* text = value) SetWindowTextW(Handle, text); }
     }
 
-    public HBRUSH BackgroundBrush => IsDark ? _darkBackground : GetSysColorBrush(COLOR_WINDOW);
+    public COLORREF BackgroundColor => (_surface, IsDark) switch
+    {
+        (Surface.Card, true) => RGB(0x2B, 0x2B, 0x2B),
+        (Surface.Card, false) => RGB(0xFF, 0xFF, 0xFF),
+        (Surface.Page, false) => RGB(0xF3, 0xF3, 0xF3),
+        (_, true) => DarkBackgroundColor,
+        _ => GetSysColor(COLOR_WINDOW),
+    };
+
+    public HBRUSH BackgroundBrush => _background;
 
     public int Scale(int value) => DisplayScale.Scale(value, Dpi);
 
@@ -206,6 +226,8 @@ public abstract unsafe partial class Window
     private void ApplyTheme()
     {
         IsDark = DarkMode.IsEnabled;
+        DeleteObject(_background);
+        _background = CreateSolidBrush(BackgroundColor);
         if (_parent is null) DarkMode.ApplyToWindow(Handle);
         else DarkMode.ApplyToControl(Handle);
         foreach (Control control in _controls.Values)
@@ -260,7 +282,7 @@ public abstract unsafe partial class Window
                 HDC context = (HDC)(nint)wParam;
                 bool secondary = _controls.TryGetValue((nint)lParam, out Control? colored) && colored.IsSecondaryText;
                 SetTextColor(context, TextColor(secondary));
-                SetBkColor(context, IsDark ? DarkBackgroundColor : GetSysColor(COLOR_WINDOW));
+                SetBkColor(context, BackgroundColor);
                 return (nint)BackgroundBrush;
             case WM.WM_ERASEBKGND:
                 RECT area;
@@ -284,7 +306,7 @@ public abstract unsafe partial class Window
                 _self.Free();
                 _parent?._panels.Remove(this);
                 DeleteFonts();
-                DeleteObject(_darkBackground);
+                DeleteObject(_background);
                 HWND destroyed = Handle;
                 Handle = HWND.NULL;
                 return DefWindowProcW(destroyed, message, wParam, lParam);
@@ -324,7 +346,7 @@ public abstract unsafe partial class Window
             if (GCHandle.FromIntPtr(self).Target is Window created)
             {
                 created.Handle = window;
-                created._darkBackground = CreateSolidBrush(DarkBackgroundColor);
+                created._background = CreateSolidBrush(created.BackgroundColor);
             }
         }
         nint handle = GetWindowLongPtrW(window, GWLP.GWLP_USERDATA);

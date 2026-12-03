@@ -236,7 +236,7 @@ public sealed unsafe class Button : Control
 
     private static DXGI_RGBA ParentBackground(Window parent)
     {
-        COLORREF color = parent.IsDark ? Window.DarkBackgroundColor : GetSysColor(COLOR_WINDOW);
+        COLORREF color = parent.BackgroundColor;
         return Direct2D.Color(GetRValue(color), GetGValue(color), GetBValue(color));
     }
 

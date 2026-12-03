@@ -8,15 +8,20 @@ namespace Conic.Windows;
 
 internal abstract class RowView
 {
-    protected RowView(SettingRow row, SettingsViewModel settings) => (Row, Settings) = (row, settings);
+    protected RowView(Window page, SettingRow row, SettingsViewModel settings)
+    {
+        (Row, Settings) = (row, settings);
+        Card = new Card(page);
+    }
 
     public SettingRow Row { get; }
 
     protected SettingsViewModel Settings { get; }
 
-    public bool IsShown { get; private set; } = true;
+    /// <summary>The row's panel; its controls are created in it.</summary>
+    protected Card Card { get; }
 
-    protected abstract IEnumerable<Control> Controls { get; }
+    public bool IsShown { get; private set; } = true;
 
     protected abstract IEnumerable<Control> Inputs { get; }
 
@@ -27,8 +32,7 @@ internal abstract class RowView
         if (changed)
         {
             IsShown = shown;
-            foreach (Control control in Controls)
-                control.IsVisible = shown;
+            Card.IsVisible = shown;
         }
         if (shown)
         {
@@ -42,13 +46,20 @@ internal abstract class RowView
         return changed;
     }
 
-    public abstract int Arrange(int x, int y, int width);
-
-    public void Destroy()
+    /// <summary>Places the card in the page; returns its height.</summary>
+    public int Arrange(int x, int y, int width)
     {
-        foreach (Control control in Controls)
-            control.Destroy();
+        int padding = Card.Scale(16), top = Card.Scale(12);
+        int height = ArrangeContent(padding, top, width - 2 * padding);
+        int cardHeight = Math.Max(Card.Scale(64), height + 2 * top);
+        if (cardHeight > height + 2 * top) ArrangeContent(padding, (cardHeight - height) / 2, width - 2 * padding);
+        Card.SetBounds(x, y, width, cardHeight);
+        return cardHeight;
     }
+
+    public void Destroy() => Card.Destroy();
+
+    protected abstract int ArrangeContent(int x, int y, int width);
 
     protected virtual bool IsEnabled() => Row.IsEnabled(Settings);
 
@@ -68,91 +79,73 @@ internal abstract class RowView
     protected static string Display(double value, string format) => string.Format(CultureInfo.CurrentCulture, format, value);
 }
 
+// The name, its badge and help on the left; the input on the right.
 internal abstract class LabeledView : RowView
 {
     private readonly Label? _badge;
     private readonly Label? _help;
     private readonly Label _label;
 
-    protected LabeledView(Window page, SettingRow row, SettingsViewModel settings) : base(row, settings)
+    protected LabeledView(Window page, SettingRow row, SettingsViewModel settings) : base(page, row, settings)
     {
-        Page = page;
         // The label last: an input is named after the label just before it.
-        if (row.Badge is { Length: > 0 } badge) _badge = new Label(page, badge) { IsSecondaryText = true };
-        if (row.Help is { Length: > 0 } help) _help = new Label(page, help, wrap: true) { IsSecondaryText = true };
-        _label = new Label(page, row.Label);
+        if (row.Badge is { Length: > 0 } badge) _badge = new Label(Card, badge) { IsSecondaryText = true };
+        if (row.Help is { Length: > 0 } help) _help = new Label(Card, help, wrap: true) { IsSecondaryText = true };
+        _label = new Label(Card, row.Label);
     }
 
-    protected Window Page { get; }
-
-    protected IEnumerable<Control> LabelControls => new Control?[] { _badge, _help, _label }.OfType<Control>();
-
-    protected virtual int InputWidth(int width) => Math.Min(Page.Scale(260), width * 2 / 5);
+    protected virtual int InputWidth(int width) => Math.Min(Card.Scale(260), width * 2 / 5);
 
     protected abstract int PlaceInput(int x, int y, int width);
 
-    public override int Arrange(int x, int y, int width)
+    protected override int ArrangeContent(int x, int y, int width)
     {
-        int line = Page.Scale(24), gap = Page.Scale(16), space = Page.Scale(8);
+        int line = Card.Scale(22), gap = Card.Scale(16), space = Card.Scale(8);
         int inputWidth = InputWidth(width);
-        int left = Math.Max(Page.Scale(80), width - inputWidth - gap);
+        int left = Math.Max(Card.Scale(80), width - inputWidth - gap);
+        int input = Math.Min(inputWidth, width - left - gap);
+        int helpHeight = _help?.MeasureText(wrapWidth: left).cy ?? 0;
+        int textHeight = line + helpHeight;
+        int inputHeight = PlaceInput(x + left + gap, y, input);
+        int height = Math.Max(textHeight, inputHeight);
+        if (inputHeight < height) PlaceInput(x + left + gap, y + (height - inputHeight) / 2, input);
+
+        int top = y + (height - textHeight) / 2;
         int badgeWidth = _badge?.MeasureText().cx ?? 0;
         int labelWidth = Math.Min(_label.MeasureText().cx, left - (badgeWidth > 0 ? badgeWidth + space : 0));
-        _label.SetBounds(x, y, labelWidth, line);
-        _badge?.SetBounds(x + labelWidth + space, y, badgeWidth, line);
-        int height = line;
-        if (_help is not null)
-        {
-            int helpHeight = _help.MeasureText(wrapWidth: left).cy;
-            _help.SetBounds(x, y + line, left, helpHeight);
-            height += helpHeight;
-        }
-        int input = PlaceInput(x + left + gap, y, Math.Min(inputWidth, width - left - gap));
-        return Math.Max(height, input);
+        _label.SetBounds(x, top, labelWidth, line);
+        _badge?.SetBounds(x + labelWidth + space, top, badgeWidth, line);
+        _help?.SetBounds(x, top + line, left, helpHeight);
+        return height;
     }
 }
 
-internal sealed class ToggleView : RowView
+internal sealed class ToggleView : LabeledView
 {
     private readonly ToggleRow _row;
-    private readonly Window _page;
-    private readonly Label? _badge;
-    private readonly Label? _help;
-    private readonly CheckBox _box;
+    private readonly CheckBox _switch;
 
-    public ToggleView(Window page, ToggleRow row, SettingsViewModel settings) : base(row, settings)
+    public ToggleView(Window page, ToggleRow row, SettingsViewModel settings) : base(page, row, settings)
     {
-        (_row, _page) = (row, page);
-        if (row.Badge is { Length: > 0 } badge) _badge = new Label(page, badge) { IsSecondaryText = true };
-        if (row.Help is { Length: > 0 } help) _help = new Label(page, help, wrap: true) { IsSecondaryText = true };
-        _box = new CheckBox(page, row.Label);
-        _box.Changed += value => _row.Set(Settings, value);
+        _row = row;
+        _switch = new CheckBox(Card, row.Label, isSwitch: true);
+        _switch.Changed += value => _row.Set(Settings, value);
     }
 
-    protected override IEnumerable<Control> Controls => new Control?[] { _badge, _help, _box }.OfType<Control>();
-
-    protected override IEnumerable<Control> Inputs => [_box];
+    protected override IEnumerable<Control> Inputs => [_switch];
 
     protected override void Read()
     {
         bool value = _row.Get(Settings);
-        if (_box.IsChecked != value) _box.IsChecked = value;
+        if (_switch.IsChecked != value) _switch.IsChecked = value;
     }
 
-    public override int Arrange(int x, int y, int width)
+    protected override int InputWidth(int width) => _switch.PreferredWidth;
+
+    protected override int PlaceInput(int x, int y, int width)
     {
-        int line = _page.Scale(24), space = _page.Scale(8), indent = _page.Scale(22);
-        int badgeWidth = _badge?.MeasureText().cx ?? 0;
-        int boxWidth = Math.Min(_box.PreferredWidth, width - (badgeWidth > 0 ? badgeWidth + space : 0));
-        _box.SetBounds(x, y, boxWidth, line);
-        _badge?.SetBounds(x + boxWidth + space, y, badgeWidth, line);
-        int height = line;
-        if (_help is not null)
-        {
-            int helpHeight = _help.MeasureText(wrapWidth: width - indent).cy;
-            _help.SetBounds(x + indent, y + line, width - indent, helpHeight);
-            height += helpHeight;
-        }
+        int height = Card.Scale(32);
+        _switch.SetBounds(x, y, width, height);
         return height;
     }
 }
@@ -166,14 +159,12 @@ internal sealed class ChoiceView : LabeledView
     public ChoiceView(Window page, ChoiceRow row, SettingsViewModel settings) : base(page, row, settings)
     {
         _row = row;
-        _box = new ComboBox(page);
+        _box = new ComboBox(Card);
         _box.SelectionChanged += index =>
         {
             if (index >= 0 && index < _options.Count) _row.Set(Settings, _options[index]);
         };
     }
-
-    protected override IEnumerable<Control> Controls => [.. LabelControls, _box];
 
     protected override IEnumerable<Control> Inputs => [_box];
 
@@ -205,11 +196,9 @@ internal sealed class NumberView : LabeledView
     public NumberView(Window page, NumberRow row, SettingsViewModel settings) : base(page, row, settings)
     {
         _row = row;
-        _box = new NumberBox(page, row.Minimum, row.Maximum, row.Increment);
+        _box = new NumberBox(Card, row.Minimum, row.Maximum, row.Increment);
         _box.Committed += value => _row.Set(Settings, value);
     }
-
-    protected override IEnumerable<Control> Controls => [.. LabelControls, _box];
 
     protected override IEnumerable<Control> Inputs => [_box];
 
@@ -222,8 +211,8 @@ internal sealed class NumberView : LabeledView
 
     protected override int PlaceInput(int x, int y, int width)
     {
-        int height = Page.Scale(24);
-        _box.SetBounds(x, y, Math.Min(width, Page.Scale(120)), height);
+        int height = Card.Scale(24);
+        _box.SetBounds(x, y, Math.Min(width, Card.Scale(120)), height);
         return height;
     }
 }
@@ -238,13 +227,11 @@ internal sealed class SliderView : LabeledView
     public SliderView(Window page, SliderRow row, SettingsViewModel settings) : base(page, row, settings)
     {
         _row = row;
-        _slider = new Slider(page, Steps);
-        _value = new Label(page, string.Empty, alignRight: true);
+        _slider = new Slider(Card, Steps);
+        _value = new Label(Card, string.Empty, alignRight: true);
         _slider.Dragging += position => _value.Text = Display(ValueAt(position), _row.Format);
         _slider.Changed += position => _row.Set(Settings, ValueAt(position));
     }
-
-    protected override IEnumerable<Control> Controls => [.. LabelControls, _slider, _value];
 
     protected override IEnumerable<Control> Inputs => [_slider];
 
@@ -261,9 +248,9 @@ internal sealed class SliderView : LabeledView
 
     protected override int PlaceInput(int x, int y, int width)
     {
-        int valueWidth = Page.Scale(56), height = Page.Scale(28);
-        _slider.SetBounds(x, y - Page.Scale(2), width - valueWidth, height);
-        _value.SetBounds(x + width - valueWidth, y, valueWidth, Page.Scale(24));
+        int valueWidth = Card.Scale(56), height = Card.Scale(28);
+        _slider.SetBounds(x, y - Card.Scale(2), width - valueWidth, height);
+        _value.SetBounds(x + width - valueWidth, y, valueWidth, Card.Scale(24));
         return height;
     }
 
@@ -279,17 +266,15 @@ internal sealed unsafe class TextView : LabeledView
     public TextView(Window page, TextRow row, SettingsViewModel settings) : base(page, row, settings)
     {
         _row = row;
-        _box = new TextBox(page, password: row.IsPassword);
+        _box = new TextBox(Card, password: row.IsPassword);
         if (row.Placeholder is { } placeholder) _box.Placeholder = placeholder;
         _box.Committed += text => _row.Set(Settings, text);
         if (row.IsColor)
         {
-            _choose = new Button(page, "Choose…");
+            _choose = new Button(Card, "Choose…");
             _choose.Click += ChooseColor;
         }
     }
-
-    protected override IEnumerable<Control> Controls => _choose is null ? [.. LabelControls, _box] : [.. LabelControls, _box, _choose];
 
     protected override IEnumerable<Control> Inputs => new Control?[] { _box, _choose }.OfType<Control>();
 
@@ -300,13 +285,13 @@ internal sealed unsafe class TextView : LabeledView
 
     protected override int PlaceInput(int x, int y, int width)
     {
-        int height = Page.Scale(24);
+        int height = Card.Scale(24);
         if (_choose is null)
         {
             _box.SetBounds(x, y, width, height);
             return height;
         }
-        int button = Page.Scale(84), gap = Page.Scale(8);
+        int button = Card.Scale(84), gap = Card.Scale(8);
         _box.SetBounds(x, y, width - button - gap, height);
         _choose.SetBounds(x + width - button, y, button, height);
         return height;
@@ -318,7 +303,7 @@ internal sealed unsafe class TextView : LabeledView
         CHOOSECOLORW choose = new()
         {
             lStructSize = (uint)sizeof(CHOOSECOLORW),
-            hwndOwner = GetAncestor(Page.Handle, GA.GA_ROOT),
+            hwndOwner = GetAncestor(Card.Handle, GA.GA_ROOT),
             lpCustColors = (COLORREF*)custom,
             Flags = 0x1 | 0x2, // CC_RGBINIT | CC_FULLOPEN
         };
@@ -347,11 +332,9 @@ internal sealed unsafe class ActionView : LabeledView
     public ActionView(Window page, ActionRow row, SettingsViewModel settings) : base(page, row, settings)
     {
         _row = row;
-        _button = new Button(page, row.ButtonText);
+        _button = new Button(Card, row.ButtonText);
         _button.Click += Run;
     }
-
-    protected override IEnumerable<Control> Controls => [.. LabelControls, _button];
 
     protected override IEnumerable<Control> Inputs => [_button];
 
@@ -361,8 +344,8 @@ internal sealed unsafe class ActionView : LabeledView
 
     protected override int PlaceInput(int x, int y, int width)
     {
-        int height = Page.Scale(26);
-        _button.SetBounds(x, y - Page.Scale(1), Math.Min(width, _button.MeasureText().cx + Page.Scale(32)), height);
+        int height = Card.Scale(26);
+        _button.SetBounds(x, y - Card.Scale(1), Math.Min(width, _button.MeasureText().cx + Card.Scale(32)), height);
         return height;
     }
 
@@ -373,7 +356,7 @@ internal sealed unsafe class ActionView : LabeledView
         {
             int answer;
             fixed (char* text = question, caption = "Settings")
-                answer = MessageBoxW(GetAncestor(Page.Handle, GA.GA_ROOT), text, caption, MB.MB_YESNO | MB.MB_ICONQUESTION | MB.MB_DEFBUTTON2);
+                answer = MessageBoxW(GetAncestor(Card.Handle, GA.GA_ROOT), text, caption, MB.MB_YESNO | MB.MB_ICONQUESTION | MB.MB_DEFBUTTON2);
             if (answer != IDYES) return;
         }
         command.Execute(null);

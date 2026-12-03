@@ -12,7 +12,7 @@ public sealed unsafe class ScrollPanel : Window
     private int _contentHeight;
     private int _wheelRemainder;
 
-    public ScrollPanel(Window parent) : base(parent, WS.WS_VSCROLL) { }
+    public ScrollPanel(Window parent) : base(parent, WS.WS_VSCROLL, Surface.Page) { }
 
     public Func<int, int, int>? Arrange { get; set; }
 
@@ -71,7 +71,10 @@ public sealed unsafe class ScrollPanel : Window
     {
         RECT client;
         GetClientRect(Handle, &client);
-        RECT bounds = control.Bounds;
+        // The control may sit in a card.
+        RECT bounds;
+        GetWindowRect(control.Handle, &bounds);
+        MapWindowPoints(HWND.NULL, Handle, (POINT*)&bounds, 2);
         int margin = Scale(12);
         if (bounds.top < 0)
             ScrollTo(_offset + bounds.top - margin);

@@ -197,12 +197,15 @@ public sealed unsafe class ComboBox : Control
         if (items.SequenceEqual(_items)) return;
         _items = [.. items];
         _quiet = true;
+        SendMessageW(Handle, WM.WM_SETREDRAW, 0, 0);
         SendMessageW(Handle, CB.CB_RESETCONTENT, 0, 0);
+        SendMessageW(Handle, CB.CB_INITSTORAGE, (nuint)_items.Length, _items.Sum(item => (item.Length + 1) * sizeof(char)));
         foreach (string item in _items)
         {
             fixed (char* text = item)
                 SendMessageW(Handle, CB.CB_ADDSTRING, 0, (nint)text);
         }
+        SendMessageW(Handle, WM.WM_SETREDRAW, 1, 0);
         _quiet = false;
     }
 

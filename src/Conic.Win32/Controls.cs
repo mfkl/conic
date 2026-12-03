@@ -141,8 +141,14 @@ public abstract unsafe class Control
     }
 
     /// <summary>Places the control, in pixels of the parent's client area.</summary>
-    public virtual void SetBounds(int x, int y, int width, int height) =>
-        SetWindowPos(Handle, HWND.NULL, x, y, Math.Max(0, width), Math.Max(0, height), SWP.SWP_NOZORDER | SWP.SWP_NOACTIVATE);
+    public virtual void SetBounds(int x, int y, int width, int height)
+    {
+        (width, height) = (Math.Max(0, width), Math.Max(0, height));
+        // Layout passes repeat: a move costs, a check does not.
+        RECT current = Bounds;
+        if (current.left == x && current.top == y && current.right - current.left == width && current.bottom - current.top == height) return;
+        SetWindowPos(Handle, HWND.NULL, x, y, width, height, SWP.SWP_NOZORDER | SWP.SWP_NOACTIVATE);
+    }
 
     public RECT Bounds
     {

@@ -81,12 +81,6 @@ internal sealed class ShortcutsView
         return listHeight + gap + line;
     }
 
-    public void Destroy()
-    {
-        foreach (Control control in Controls)
-            control.Destroy();
-    }
-
     private string Cell(int row, int column)
     {
         if (row < 0 || row >= _rows.Count) return string.Empty;

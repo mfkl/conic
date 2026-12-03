@@ -49,17 +49,18 @@ internal abstract class RowView
     /// <summary>Places the card in the page; returns its height.</summary>
     public int Arrange(int x, int y, int width)
     {
-        int padding = Card.Scale(16), top = Card.Scale(12);
-        int height = ArrangeContent(padding, top, width - 2 * padding);
+        int padding = Card.Scale(16), top = Card.Scale(12), inner = width - 2 * padding;
+        int height = Measure(inner);
         int cardHeight = Math.Max(Card.Scale(64), height + 2 * top);
-        if (cardHeight > height + 2 * top) ArrangeContent(padding, (cardHeight - height) / 2, width - 2 * padding);
+        Place(padding, (cardHeight - height) / 2, inner, height);
         Card.SetBounds(x, y, width, cardHeight);
         return cardHeight;
     }
 
-    public void Destroy() => Card.Destroy();
+    /// <summary>The content's height at this width.</summary>
+    protected abstract int Measure(int width);
 
-    protected abstract int ArrangeContent(int x, int y, int width);
+    protected abstract void Place(int x, int y, int width, int height);
 
     protected virtual bool IsEnabled() => Row.IsEnabled(Settings);
 
@@ -85,6 +86,7 @@ internal abstract class LabeledView : RowView
     private readonly Label? _badge;
     private readonly Label? _help;
     private readonly Label _label;
+    private int _helpHeight;
 
     protected LabeledView(Window page, SettingRow row, SettingsViewModel settings) : base(page, row, settings)
     {
@@ -96,27 +98,34 @@ internal abstract class LabeledView : RowView
 
     protected virtual int InputWidth(int width) => Math.Min(Card.Scale(260), width * 2 / 5);
 
-    protected abstract int PlaceInput(int x, int y, int width);
+    protected abstract int InputHeight { get; }
 
-    protected override int ArrangeContent(int x, int y, int width)
+    protected abstract void PlaceInput(int x, int y, int width);
+
+    protected override int Measure(int width)
+    {
+        _helpHeight = _help?.MeasureText(wrapWidth: Columns(width).Left).cy ?? 0;
+        return Math.Max(Card.Scale(22) + _helpHeight, InputHeight);
+    }
+
+    protected override void Place(int x, int y, int width, int height)
     {
         int line = Card.Scale(22), gap = Card.Scale(16), space = Card.Scale(8);
-        int inputWidth = InputWidth(width);
-        int left = Math.Max(Card.Scale(80), width - inputWidth - gap);
-        int input = Math.Min(inputWidth, width - left - gap);
-        int helpHeight = _help?.MeasureText(wrapWidth: left).cy ?? 0;
-        int textHeight = line + helpHeight;
-        int inputHeight = PlaceInput(x + left + gap, y, input);
-        int height = Math.Max(textHeight, inputHeight);
-        if (inputHeight < height) PlaceInput(x + left + gap, y + (height - inputHeight) / 2, input);
-
-        int top = y + (height - textHeight) / 2;
+        (int left, int input) = Columns(width);
+        PlaceInput(x + left + gap, y + (height - InputHeight) / 2, input);
+        int top = y + (height - line - _helpHeight) / 2;
         int badgeWidth = _badge?.MeasureText().cx ?? 0;
         int labelWidth = Math.Min(_label.MeasureText().cx, left - (badgeWidth > 0 ? badgeWidth + space : 0));
         _label.SetBounds(x, top, labelWidth, line);
         _badge?.SetBounds(x + labelWidth + space, top, badgeWidth, line);
-        _help?.SetBounds(x, top + line, left, helpHeight);
-        return height;
+        _help?.SetBounds(x, top + line, left, _helpHeight);
+    }
+
+    private (int Left, int Input) Columns(int width)
+    {
+        int gap = Card.Scale(16), inputWidth = InputWidth(width);
+        int left = Math.Max(Card.Scale(80), width - inputWidth - gap);
+        return (left, Math.Min(inputWidth, width - left - gap));
     }
 }
 
@@ -142,12 +151,9 @@ internal sealed class ToggleView : LabeledView
 
     protected override int InputWidth(int width) => _switch.PreferredWidth;
 
-    protected override int PlaceInput(int x, int y, int width)
-    {
-        int height = Card.Scale(32);
-        _switch.SetBounds(x, y, width, height);
-        return height;
-    }
+    protected override int InputHeight => Card.Scale(32);
+
+    protected override void PlaceInput(int x, int y, int width) => _switch.SetBounds(x, y, width, InputHeight);
 }
 
 internal sealed class ChoiceView : LabeledView
@@ -181,11 +187,9 @@ internal sealed class ChoiceView : LabeledView
         _box.SelectedIndex = index;
     }
 
-    protected override int PlaceInput(int x, int y, int width)
-    {
-        _box.SetBounds(x, y, width, 0);
-        return _box.ClosedHeight;
-    }
+    protected override int InputHeight => _box.ClosedHeight;
+
+    protected override void PlaceInput(int x, int y, int width) => _box.SetBounds(x, y, width, 0);
 }
 
 internal sealed class NumberView : LabeledView
@@ -209,12 +213,9 @@ internal sealed class NumberView : LabeledView
         if (GetFocus() != _box.Handle) _box.Value = _row.Get(Settings);
     }
 
-    protected override int PlaceInput(int x, int y, int width)
-    {
-        int height = Card.Scale(24);
-        _box.SetBounds(x, y, Math.Min(width, Card.Scale(120)), height);
-        return height;
-    }
+    protected override int InputHeight => Card.Scale(24);
+
+    protected override void PlaceInput(int x, int y, int width) => _box.SetBounds(x, y, Math.Min(width, Card.Scale(120)), InputHeight);
 }
 
 internal sealed class SliderView : LabeledView
@@ -246,12 +247,13 @@ internal sealed class SliderView : LabeledView
         }
     }
 
-    protected override int PlaceInput(int x, int y, int width)
+    protected override int InputHeight => Card.Scale(28);
+
+    protected override void PlaceInput(int x, int y, int width)
     {
-        int valueWidth = Card.Scale(56), height = Card.Scale(28);
-        _slider.SetBounds(x, y - Card.Scale(2), width - valueWidth, height);
-        _value.SetBounds(x + width - valueWidth, y, valueWidth, Card.Scale(24));
-        return height;
+        int valueWidth = Card.Scale(56);
+        _slider.SetBounds(x, y, width - valueWidth, InputHeight);
+        _value.SetBounds(x + width - valueWidth, y + Card.Scale(2), valueWidth, Card.Scale(24));
     }
 
     private double ValueAt(int position) => _row.Minimum + (_row.Maximum - _row.Minimum) * position / Steps;
@@ -283,18 +285,18 @@ internal sealed unsafe class TextView : LabeledView
         if (GetFocus() != _box.Handle) _box.SetText(_row.Get(Settings));
     }
 
-    protected override int PlaceInput(int x, int y, int width)
+    protected override int InputHeight => Card.Scale(24);
+
+    protected override void PlaceInput(int x, int y, int width)
     {
-        int height = Card.Scale(24);
         if (_choose is null)
         {
-            _box.SetBounds(x, y, width, height);
-            return height;
+            _box.SetBounds(x, y, width, InputHeight);
+            return;
         }
         int button = Card.Scale(84), gap = Card.Scale(8);
-        _box.SetBounds(x, y, width - button - gap, height);
-        _choose.SetBounds(x + width - button, y, button, height);
-        return height;
+        _box.SetBounds(x, y, width - button - gap, InputHeight);
+        _choose.SetBounds(x + width - button, y, button, InputHeight);
     }
 
     private void ChooseColor()
@@ -342,12 +344,10 @@ internal sealed unsafe class ActionView : LabeledView
 
     protected override void Read() { }
 
-    protected override int PlaceInput(int x, int y, int width)
-    {
-        int height = Card.Scale(26);
-        _button.SetBounds(x, y - Card.Scale(1), Math.Min(width, _button.MeasureText().cx + Card.Scale(32)), height);
-        return height;
-    }
+    protected override int InputHeight => Card.Scale(26);
+
+    protected override void PlaceInput(int x, int y, int width) =>
+        _button.SetBounds(x, y, Math.Min(width, _button.MeasureText().cx + Card.Scale(32)), InputHeight);
 
     private void Run()
     {

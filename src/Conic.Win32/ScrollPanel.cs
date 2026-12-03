@@ -11,19 +11,47 @@ public sealed unsafe class ScrollPanel : Window
     private int _offset;
     private int _contentHeight;
     private int _wheelRemainder;
+    private bool _arranging;
+    private int _frozen;
 
     public ScrollPanel(Window parent) : base(parent, WS.WS_VSCROLL, Surface.Page) { }
 
     public Func<int, int, int>? Arrange { get; set; }
 
-    public void SetBounds(int x, int y, int width, int height) =>
-        SetWindowPos(Handle, HWND.NULL, x, y, Math.Max(0, width), Math.Max(0, height), SWP.SWP_NOZORDER | SWP.SWP_NOACTIVATE);
+    public void SetBounds(int x, int y, int width, int height)
+    {
+        (width, height) = (Math.Max(0, width), Math.Max(0, height));
+        RECT current;
+        GetWindowRect(Handle, &current);
+        MapWindowPoints(HWND.NULL, GetParent(Handle), (POINT*)&current, 2);
+        if (current.left == x && current.top == y && current.right - current.left == width && current.bottom - current.top == height) return;
+        SetWindowPos(Handle, HWND.NULL, x, y, width, height, SWP.SWP_NOZORDER | SWP.SWP_NOACTIVATE);
+    }
+
+    /// <summary>
+    /// Stops drawing until the matching <see cref="Thaw"/>: controls paint
+    /// as soon as their value is set, one by one.
+    /// </summary>
+    public void Freeze()
+    {
+        if (_frozen++ == 0) SendMessageW(Handle, WM.WM_SETREDRAW, 0, 0);
+    }
+
+    public void Thaw()
+    {
+        if (--_frozen > 0) return;
+        SendMessageW(Handle, WM.WM_SETREDRAW, 1, 0);
+        RedrawWindow(Handle, null, HRGN.NULL, RDW.RDW_INVALIDATE | RDW.RDW_ERASE | RDW.RDW_ALLCHILDREN | RDW.RDW_FRAME);
+    }
 
     public void Rearrange()
     {
+        // The scroll bar showing or hiding resizes the panel: this pass handles it.
+        if (_arranging) return;
+        _arranging = true;
         RECT client;
         GetClientRect(Handle, &client);
-        SendMessageW(Handle, WM.WM_SETREDRAW, 0, 0);
+        Freeze();
         _contentHeight = Arrange?.Invoke(client.right, -_offset) ?? 0;
         int clamped = Math.Clamp(_offset, 0, Math.Max(0, _contentHeight - client.bottom));
         if (clamped != _offset)
@@ -37,8 +65,8 @@ public sealed unsafe class ScrollPanel : Window
         GetClientRect(Handle, &after);
         if (after.right != client.right)
             _contentHeight = Arrange?.Invoke(after.right, -_offset) ?? 0;
-        SendMessageW(Handle, WM.WM_SETREDRAW, 1, 0);
-        RedrawWindow(Handle, null, HRGN.NULL, RDW.RDW_INVALIDATE | RDW.RDW_ERASE | RDW.RDW_ALLCHILDREN | RDW.RDW_FRAME);
+        _arranging = false;
+        Thaw();
     }
 
     public void ResetScroll() => _offset = 0;

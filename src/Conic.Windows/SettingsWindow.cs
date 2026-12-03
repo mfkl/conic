@@ -13,12 +13,13 @@ internal sealed unsafe class SettingsWindow : Window
     private readonly TextBox _search;
     private readonly TreeView _pages;
     private readonly Label _title;
-    private readonly ScrollPanel _page;
     private readonly Label _error;
     private readonly Button _resetPage;
     private readonly Button _resetAll;
-    private readonly List<SectionView> _sections = [];
-    private ShortcutsView? _shortcuts;
+    // Each page is built when first shown and kept.
+    private readonly Dictionary<string, PageView> _views = [];
+    private PageView? _view;
+    private RECT _pageBounds;
     private bool _refreshPending;
 
     public SettingsWindow(Window owner, SettingsViewModel settings)
@@ -30,7 +31,6 @@ internal sealed unsafe class SettingsWindow : Window
         _pages = new TreeView(this);
         _pages.Selected += index => _settings.SelectedPage = _settings.Pages[index];
         _title = new Label(this) { FontRole = FontRole.Heading };
-        _page = new ScrollPanel(this) { Arrange = ArrangePage };
         _error = new Label(this);
         _resetPage = new Button(this, "Reset page");
         _resetPage.Click += () => _settings.ResetPageCommand.Execute(null);
@@ -59,7 +59,8 @@ internal sealed unsafe class SettingsWindow : Window
         _resetPage.SetBounds(width - margin - 2 * button - gap, bottom, button, line);
         _error.SetBounds(left + Scale(24), bottom, Math.Max(0, width - margin - 2 * button - 2 * gap - left - Scale(24)), line);
         int top = margin + titleHeight;
-        _page.SetBounds(left, top, width - left, bottom - gap - top);
+        _pageBounds = new RECT { left = left, top = top, right = width, bottom = bottom - gap };
+        _view?.Panel.SetBounds(left, top, width - left, bottom - gap - top);
     }
 
     protected override void OnMenuCommand(int id)
@@ -123,48 +124,55 @@ internal sealed unsafe class SettingsWindow : Window
 
     private void BuildPage()
     {
-        foreach (SectionView section in _sections)
-            section.Destroy();
-        _sections.Clear();
-        _shortcuts?.Destroy();
-        _shortcuts = null;
-
         SettingsPage page = _settings.SelectedPage;
         _title.Text = _settings.HasSettingsResults ? page.Title : "No settings match the search";
-        if (_settings.HasSettingsResults)
+        string key = _settings.HasSettingsResults ? page.Name : string.Empty;
+        bool created = !_views.TryGetValue(key, out PageView? view);
+        if (view is null) _views[key] = view = new PageView(new ScrollPanel(this));
+        // Built, filled and laid out unseen, then drawn once.
+        view.Panel.Freeze();
+        // Before the rows: the window may have been resized since, and a new page lays out once.
+        view.Panel.SetBounds(_pageBounds.left, _pageBounds.top, _pageBounds.right - _pageBounds.left, _pageBounds.bottom - _pageBounds.top);
+        if (created && key.Length > 0)
         {
+            view.Panel.Arrange = (width, top) => ArrangePage(view, width, top);
             foreach (SettingSection section in SettingsLayout.SectionsOf(page.Name))
             {
-                _sections.Add(new SectionView(_page, section, _settings));
+                view.Sections.Add(new SectionView(view.Panel, section, _settings));
                 // The shared layout leaves the shortcuts section empty.
                 if (page.Name == "Controls" && section.Rows.Count == 0)
-                    _shortcuts = new ShortcutsView(_page, _settings);
+                    view.Shortcuts = new ShortcutsView(view.Panel, _settings);
             }
         }
-        _page.ResetScroll();
+        view.Panel.ResetScroll();
+        _view = view;
         RefreshPage(force: true);
+        view.Panel.Thaw();
+        foreach (PageView other in _views.Values)
+            ShowWindow(other.Panel.Handle, other == view ? SW.SW_SHOW : SW.SW_HIDE);
     }
 
     private void RefreshPage(bool force = false)
     {
+        if (_view is not { } view) return;
         bool moved = force;
-        foreach (SectionView section in _sections)
+        foreach (SectionView section in view.Sections)
             moved |= section.Refresh(_settings);
-        _shortcuts?.Refresh();
+        view.Shortcuts?.Refresh();
         _resetPage.IsEnabled = _settings.CanResetPage;
         string error = _settings.ErrorMessage ?? string.Empty;
         if (_error.Text != error) _error.Text = error;
-        if (moved) _page.Rearrange();
+        if (moved) view.Panel.Rearrange();
     }
 
-    private int ArrangePage(int width, int top)
+    private int ArrangePage(PageView view, int width, int top)
     {
         int margin = Scale(24), y = top + Scale(4);
         int content = Math.Max(0, width - 2 * margin);
         bool first = true;
-        foreach (SectionView section in _sections)
+        foreach (SectionView section in view.Sections)
         {
-            if (!section.IsShown && !(section.IsShortcuts && _shortcuts is not null)) continue;
+            if (!section.IsShown && !(section.IsShortcuts && view.Shortcuts is not null)) continue;
             if (!first) y += Scale(18);
             first = false;
             y += section.ArrangeHeading(margin, y, content);
@@ -173,8 +181,8 @@ internal sealed unsafe class SettingsWindow : Window
                 if (!row.IsShown) continue;
                 y += row.Arrange(margin, y, content) + Scale(4);
             }
-            if (section.IsShortcuts && _shortcuts is not null)
-                y += _shortcuts.Arrange(margin, y, content) + Scale(14);
+            if (section.IsShortcuts && view.Shortcuts is not null)
+                y += view.Shortcuts.Arrange(margin, y, content) + Scale(14);
         }
         return y - top + Scale(12);
     }
@@ -188,6 +196,15 @@ internal sealed unsafe class SettingsWindow : Window
         // The command's first call only asks; the user already answered.
         if (!_settings.ConfirmReset) _settings.ResetAllCommand.Execute(null);
         _settings.ResetAllCommand.Execute(null);
+    }
+
+    private sealed class PageView(ScrollPanel panel)
+    {
+        public ScrollPanel Panel { get; } = panel;
+
+        public List<SectionView> Sections { get; } = [];
+
+        public ShortcutsView? Shortcuts { get; set; }
     }
 
     private sealed class SectionView
@@ -231,13 +248,6 @@ internal sealed unsafe class SettingsWindow : Window
             int height = page.Scale(28);
             _heading.SetBounds(x, y, width, height);
             return height + page.Scale(6);
-        }
-
-        public void Destroy()
-        {
-            _heading.Destroy();
-            foreach (RowView row in rows)
-                row.Destroy();
         }
     }
 }

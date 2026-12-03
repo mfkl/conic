@@ -18,10 +18,15 @@ public sealed unsafe class Card : Window
         set => ShowWindow(Handle, value ? SW.SW_SHOW : SW.SW_HIDE);
     }
 
-    public void SetBounds(int x, int y, int width, int height) =>
-        SetWindowPos(Handle, HWND.NULL, x, y, Math.Max(0, width), Math.Max(0, height), SWP.SWP_NOZORDER | SWP.SWP_NOACTIVATE);
-
-    public void Destroy() => DestroyWindow(Handle);
+    public void SetBounds(int x, int y, int width, int height)
+    {
+        (width, height) = (Math.Max(0, width), Math.Max(0, height));
+        RECT current;
+        GetWindowRect(Handle, &current);
+        MapWindowPoints(HWND.NULL, _page.Handle, (POINT*)&current, 2);
+        if (current.left == x && current.top == y && current.right - current.left == width && current.bottom - current.top == height) return;
+        SetWindowPos(Handle, HWND.NULL, x, y, width, height, SWP.SWP_NOZORDER | SWP.SWP_NOACTIVATE);
+    }
 
     protected internal override void OnControlFocused(Control control) => _page.OnControlFocused(control);
 
